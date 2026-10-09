@@ -1,0 +1,12 @@
+# 依赖
+node_modules/
+
+# 构建产物（npm run build / npm run build:single 生成）
+dist/
+dist-single/
+排班管家.html
+
+# 系统与本地文件
+.DS_Store
+*.local
+.workbuddy/
