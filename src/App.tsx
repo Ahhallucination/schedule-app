@@ -11,10 +11,11 @@ import RulesPage from './pages/Rules';
 import SchedulePage from './pages/Schedule';
 import StatsPage from './pages/Stats';
 import SettingsPage from './pages/Settings';
+import AboutPage from './pages/About';
 
 export type PageId =
   | 'overview' | 'projects' | 'employees' | 'shifts' | 'requirements'
-  | 'rules' | 'schedule' | 'stats' | 'settings';
+  | 'rules' | 'schedule' | 'stats' | 'settings' | 'about';
 
 const NAV: { id: PageId; label: string; icon: React.ReactNode; needProject: boolean }[] = [
   { id: 'overview', label: '排班总览', needProject: false, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg> },
@@ -26,6 +27,7 @@ const NAV: { id: PageId; label: string; icon: React.ReactNode; needProject: bool
   { id: 'schedule', label: '排班结果', needProject: true, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M9 9v11"/></svg> },
   { id: 'stats', label: '数据统计', needProject: true, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg> },
   { id: 'settings', label: '设置', needProject: false, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.5-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.6a7 7 0 0 0-2 1.2l-2.3-1-2 3.5 2 1.5A7 7 0 0 0 5 12a7 7 0 0 0 .1 1.2l-2 1.5 2 3.5 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.6-2.6a7 7 0 0 0 2-1.2l2.3 1 2-3.5-2-1.5A7 7 0 0 0 19 12z"/></svg> },
+  { id: 'about', label: '关于', needProject: false, icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg> },
 ];
 
 function Shell() {
@@ -170,6 +172,7 @@ function Shell() {
           {page === 'schedule' && (needProjectGuard('schedule') ?? <SchedulePage solveTrigger={solveTrigger} />)}
           {page === 'stats' && (needProjectGuard('stats') ?? <StatsPage />)}
           {page === 'settings' && <SettingsPage />}
+          {page === 'about' && <AboutPage />}
         </main>
       </div>
     </div>

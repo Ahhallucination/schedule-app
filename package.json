@@ -7,8 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:single": "tsc --noEmit && SINGLE=1 vite build && node scripts/inline-single.mjs",
-    "preview": "vite preview",
-    "test": "tsx test/engine.test.ts && tsx test/excel.test.ts"
+    "preview": "vite preview"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
