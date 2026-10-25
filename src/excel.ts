@@ -3,6 +3,7 @@ import type { Project } from './types';
 import { REST_COLOR, SHIFT_PALETTE } from './types';
 import { dateISO, daysInMonth, download, isWeekend, parseCSV, weekdayOf, WEEKDAY_NAMES } from './utils';
 import { evaluateProject } from './engine/input';
+import { effMin } from './engine/types';
 import type { EvalResult } from './engine/types';
 
 async function loadExcelJS() {
@@ -131,16 +132,16 @@ export async function exportProjectExcel(project: Project, ev?: EvalBundle): Pro
     wsDaily.views = [{ state: 'frozen', xSplit: 1, ySplit: 1 }];
     wsDaily.columns = [{ width: 12 }, ...input.shifts.map(() => ({ width: 12 })), { width: 10 }, { width: 8 }];
     const dh = wsDaily.getRow(1);
-    dh.values = ['日期', ...input.shifts.map((s) => `${s.name}（实/需）`), '在岗人次', '缺口'];
+    dh.values = ['日期', ...input.shifts.map((s) => `${s.name}（${demandHeadText(input, s.idx)}）`), '在岗人次', '缺口'];
     styleHeaderRow(dh);
     for (let d = 0; d < days; d++) {
       const row = wsDaily.getRow(d + 2);
       const we = isWeekend(project.year, project.month, d + 1);
       const values: (string | number)[] = [`${d + 1}日 周${WEEKDAY_NAMES[weekdayOf(project.year, project.month, d + 1)]}`];
       input.shifts.forEach((_, s) => {
-        values.push(`${evalResult.filled[d][s]}/${input.demand[d][s]}`);
+        values.push(demandCellText(input, d, s, evalResult.filled[d][s]));
       });
-      const gap = input.shifts.reduce((a, _, s) => a + Math.max(0, input.demand[d][s] - evalResult.filled[d][s]), 0);
+      const gap = input.shifts.reduce((a, _, s) => a + Math.max(0, effMin(input, d, s) - evalResult.filled[d][s]), 0);
       values.push(evalResult.filled[d].reduce((a, b) => a + b, 0));
       values.push(gap);
       row.values = values;
@@ -151,17 +152,32 @@ export async function exportProjectExcel(project: Project, ev?: EvalBundle): Pro
     }
 
     // 员工统计
+    const hasNight = input.night.some((n) => n);
     const wsEmp = wb.addWorksheet('员工统计');
     wsEmp.views = [{ state: 'frozen', xSplit: 1, ySplit: 1 }];
-    wsEmp.columns = [{ width: 12 }, { width: 9 }, { width: 9 }, { width: 9 }, ...input.shifts.map(() => ({ width: 9 })), { width: 10 }, { width: 12 }];
+    const empHead: string[] = ['姓名', '工作天数', '休息天数', '周末班', ...input.shifts.map((s) => s.name)];
+    if (hasNight) empHead.push('夜班次数', '连续段', '最长连夜', '孤立夜班', input.nightMode !== 'spread' ? '连续目标' : '');
+    empHead.push('最长连续', '目标达成');
+    wsEmp.columns = [
+      { width: 12 }, { width: 9 }, { width: 9 }, { width: 9 },
+      ...input.shifts.map(() => ({ width: 9 })),
+      ...(hasNight ? [{ width: 9 }, { width: 8 }, { width: 9 }, { width: 9 }, { width: 9 }] : []),
+      { width: 10 }, { width: 12 },
+    ];
     const eh = wsEmp.getRow(1);
-    eh.values = ['姓名', '工作天数', '休息天数', '周末班', ...input.shifts.map((s) => s.name), '最长连续', '目标达成'];
+    eh.values = empHead.filter((h) => h !== '');
     styleHeaderRow(eh);
     input.employees.forEach((emp, i) => {
       const st = evalResult.perEmp[i];
       const row = wsEmp.getRow(i + 2);
       const target = emp.targetWorkDays != null ? `${st.wd}/${emp.targetWorkDays}` : '—';
-      row.values = [emp.name, st.wd, st.rest, st.weekend, ...st.shiftCnt, `${st.maxRun}天`, target];
+      const vals: (string | number)[] = [emp.name, st.wd, st.rest, st.weekend, ...st.shiftCnt];
+      if (hasNight) {
+        vals.push(st.nights, st.nightRuns, st.maxNightRun, st.isolatedNights);
+        if (input.nightMode !== 'spread') vals.push(st.nightTargetMet == null ? '—' : st.nightTargetMet ? '已满足' : '未满足');
+      }
+      vals.push(`${st.maxRun}天`, target);
+      row.values = vals;
       row.eachCell((c: any, col: number) => {
         c.border = thinBorder;
         c.alignment = { vertical: 'middle', horizontal: col === 1 ? 'left' : 'center' };
@@ -179,10 +195,21 @@ export async function exportProjectExcel(project: Project, ev?: EvalBundle): Pro
       `员工偏好满足率：${Math.round(evalResult.score.prefRate * 100)}%`,
       `出勤均衡度：${Math.round(evalResult.score.workFairness * 100)}%`,
       `周末公平度：${Math.round(evalResult.score.weekendFairness * 100)}%`,
-      '',
-      '【未满足约束】',
-      ...(evalResult.violations.length === 0 ? ['无'] : evalResult.violations.map((v) => `${v.hard ? '[硬]' : '[提示]'} ${v.message}`)),
     ];
+    if (hasNight) {
+      const nightEmps = evalResult.perEmp.map((st, i) => ({ name: input.employees[i].name, st })).filter((x) => x.st.nights > 0);
+      lines.push('');
+      lines.push('【夜班排布统计】');
+      if (nightEmps.length === 0) {
+        lines.push('本月无人承担夜班');
+      } else {
+        for (const { name, st } of nightEmps) {
+          const target = st.nightTargetMet == null ? '' : st.nightTargetMet ? '（连续目标：已满足）' : '（连续目标：未满足）';
+          lines.push(`${name}：夜班 ${st.nights} 次 · 连续 ${st.nightRuns} 段 · 最长连续 ${st.maxNightRun} 天 · 孤立 ${st.isolatedNights} 次${target}`);
+        }
+      }
+    }
+    lines.push('', '【未满足约束】', ...(evalResult.violations.length === 0 ? ['无'] : evalResult.violations.map((v) => `${v.hard ? '[硬]' : '[提示]'} ${v.message}`)));
     lines.forEach((line, i) => {
       const row = wsFair.getRow(i + 1);
       row.getCell(1).value = line;
@@ -193,6 +220,30 @@ export async function exportProjectExcel(project: Project, ev?: EvalBundle): Pro
 
   const buffer = await wb.xlsx.writeBuffer();
   download(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${project.name}_排班表.xlsx`);
+}
+
+/** 每日统计表头后缀文字（按需求模式） */
+function demandHeadText(input: any, s: number): string {
+  switch (input.demandMode[s]) {
+    case 'auto': return '自动';
+    case 'min': return '实/最低';
+    case 'range': return '实/最少~最多';
+    default: return '实/需';
+  }
+}
+
+/** 每日统计单元格文字（按需求模式） */
+function demandCellText(input: any, d: number, s: number, f: number): string {
+  switch (input.demandMode[s]) {
+    case 'auto': return `${f}`;
+    case 'min': return `${f}/≥${input.demand[d][s]}`;
+    case 'range': {
+      const req = input.demand[d][s];
+      const max = Math.max(input.maxDemand[d]?.[s] ?? req, req);
+      return `${f}/${req}~${max}`;
+    }
+    default: return `${f}/${input.demand[d][s]}`;
+  }
 }
 
 function styleHeaderRow(row: any) {

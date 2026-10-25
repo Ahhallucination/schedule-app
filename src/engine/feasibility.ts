@@ -1,7 +1,7 @@
 // 可行性检测：人力池、每日最大匹配（max-flow / 匈牙利增广）、全局容量
 // 输出明确的冲突原因与修改建议
 import type { Conflict, SolveInput } from './types';
-import { dayLabel, empName, shiftName } from './types';
+import { dayLabel, effMin, empName, shiftName } from './types';
 import type { Model } from './model';
 
 /** 某员工在 d 日是否可上 s 班（静态规则 + 锁定约束） */
@@ -17,7 +17,8 @@ function dayMaxMatch(input: SolveInput, model: Model, d: number): { matched: num
   const S = input.shifts.length;
   const slots: number[] = [];
   for (let s = 0; s < S; s++) {
-    for (let k = 0; k < input.demand[d][s]; k++) slots.push(s);
+    const need = effMin(input, d, s);
+    for (let k = 0; k < need; k++) slots.push(s);
   }
   if (slots.length === 0 || E === 0) return { matched: 0, perShift: Array(S).fill(0) };
 
@@ -95,19 +96,23 @@ export function checkFeasibility(input: SolveInput, model: Model): FeasibilityRe
     return { conflicts };
   }
   let demandTotal = 0;
-  for (let d = 0; d < D; d++) for (let s = 0; s < S; s++) demandTotal += input.demand[d][s];
-  if (demandTotal === 0) {
+  let hasAuto = false;
+  for (let d = 0; d < D; d++) for (let s = 0; s < S; s++) {
+    if (input.demandMode[s] === 'auto') { hasAuto = true; continue; }
+    demandTotal += effMin(input, d, s);
+  }
+  if (demandTotal === 0 && !hasAuto) {
     conflicts.push({
       message: '人力需求为空：每一天、每个班次的需求人数都是 0',
-      suggestions: ['请到「人力需求」设置各班次每天需要的人数', '可使用「工作日/周末模板」快速填充'],
+      suggestions: ['请到「人力需求」设置各班次每天需要的人数', '可使用「工作日/周末模板」快速填充', '或将该班次设为「不设置人力需求」模式，根据员工目标出勤天数自动排班'],
     });
     return { conflicts };
   }
 
-  // 1. 每天每班次：可用人力池 < 需求
+  // 1. 每天每班次：可用人力池 < 最少需求（auto 模式跳过）
   for (let d = 0; d < D; d++) {
     for (let s = 0; s < S; s++) {
-      const req = input.demand[d][s];
+      const req = effMin(input, d, s);
       if (req <= 0) continue;
       if (model.pools[d][s] < req) {
         conflicts.push({
@@ -124,13 +129,13 @@ export function checkFeasibility(input: SolveInput, model: Model): FeasibilityRe
 
   // 2. 每日整体匹配（含一天最多一班、锁定占用）
   for (let d = 0; d < D; d++) {
-    const total = input.demand[d].reduce((a, b) => a + b, 0);
+    const total = input.shifts.reduce((a, _, s) => a + effMin(input, d, s), 0);
     if (total === 0) continue;
     const { matched, perShift } = dayMaxMatch(input, model, d);
     if (matched < total) {
       const shortShifts: string[] = [];
       for (let s = 0; s < S; s++) {
-        const gap = input.demand[d][s] - perShift[s];
+        const gap = effMin(input, d, s) - perShift[s];
         if (gap > 0) shortShifts.push(`「${shiftName(input, s)}」缺 ${gap} 人`);
       }
       conflicts.push({

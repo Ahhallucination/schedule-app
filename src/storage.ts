@@ -10,11 +10,12 @@ export function emptyDB(): DB {
   return { version: 1, projects: [], activeId: null, prefs: defaultPrefs() };
 }
 
-/** 形状校验与修复，避免脏数据导致崩溃 */
-function sanitizeProject(p: any): Project | null {
+/** 形状校验与修复，避免脏数据导致崩溃；同时做 v1.1.0 字段迁移（旧项目保持原有语义） */
+export function sanitizeProject(p: any): Project | null {
   if (!p || typeof p !== 'object') return null;
   const year = Number(p.year) || new Date().getFullYear();
   const month = Number(p.month);
+  const baseRules = defaultGlobalRules();
   const proj: Project = {
     id: String(p.id || uid()),
     name: String(p.name || '未命名排班'),
@@ -23,10 +24,25 @@ function sanitizeProject(p: any): Project | null {
     createdAt: Number(p.createdAt) || Date.now(),
     updatedAt: Number(p.updatedAt) || Date.now(),
     employees: Array.isArray(p.employees) ? p.employees : [],
-    shifts: Array.isArray(p.shifts) ? p.shifts : [],
+    // 班次迁移：旧班次没有 demandMode / defaultMaxCount / isNight —— 默认保持“固定人数”原有语义
+    shifts: Array.isArray(p.shifts) ? p.shifts.map((s: any) => ({
+      ...s,
+      demandMode: (s && ['fixed', 'min', 'range', 'auto'].includes(s.demandMode)) ? s.demandMode : 'fixed',
+      defaultMaxCount: Number(s?.defaultMaxCount ?? s?.defaultCount ?? 0) || 0,
+      isNight: !!s?.isNight,
+    })) : [],
     requirements: p.requirements && typeof p.requirements === 'object' ? p.requirements : {},
+    maxRequirements: p.maxRequirements && typeof p.maxRequirements === 'object' ? p.maxRequirements : {},
     rules: Array.isArray(p.rules) ? p.rules : [],
-    globalRules: { ...defaultGlobalRules(), ...(p.globalRules || {}) },
+    globalRules: {
+      ...baseRules,
+      ...(p.globalRules || {}),
+      weights: { ...baseRules.weights, ...((p.globalRules || {}).weights || {}) },
+      nightMode: ['spread', 'consecutive', 'targeted'].includes((p.globalRules || {}).nightMode)
+        ? (p.globalRules || {}).nightMode
+        : 'spread',
+      nightTargetDays: Math.max(1, Math.min(10, Number((p.globalRules || {}).nightTargetDays) || 2)),
+    },
     schedule: p.schedule && typeof p.schedule === 'object' ? p.schedule : null,
     locks: p.locks && typeof p.locks === 'object' ? p.locks : {},
     scheduleMeta: p.scheduleMeta || null,
@@ -94,17 +110,20 @@ export function defaultShiftTemplates() {
     startTime: start,
     endTime: end,
     crossDay: end <= start,
+    demandMode: 'fixed' as const,
     defaultCount: 1,
+    defaultMaxCount: 1,
     allowConsecutive: true,
     maxConsecutiveDays: 0,
     fairnessWeight: 2 as const,
+    isNight: false,
     note,
     color: 0,
   });
   return [
     { ...mk('白班', '白', '08:00', '17:00', '日班'), color: 0 },
     { ...mk('中班', '中', '16:00', '00:00', '傍晚至午夜，跨天'), color: 1 },
-    { ...mk('夜班', '夜', '00:00', '08:00', '凌晨班，跨天'), color: 2, maxConsecutiveDays: 3 },
+    { ...mk('夜班', '夜', '00:00', '08:00', '凌晨班，跨天；已标记为夜班（参与夜班排布策略）', ), color: 2, maxConsecutiveDays: 3, isNight: true },
   ];
 }
 
@@ -136,11 +155,17 @@ export function createProject(db: DB, opts: CreateProjectOpts): Project {
   }
 
   const requirements: Record<string, Record<string, number>> = {};
+  const maxRequirements: Record<string, Record<string, number>> = {};
   for (let d = 0; d < days; d++) {
     const iso = dateISO(opts.year, opts.month, d + 1);
     const row: Record<string, number> = {};
-    for (const s of shifts) row[s.id] = s.defaultCount;
+    const maxRow: Record<string, number> = {};
+    for (const s of shifts) {
+      if (s.demandMode !== 'auto') row[s.id] = s.defaultCount;
+      if (s.demandMode === 'range') maxRow[s.id] = Math.max(s.defaultMaxCount, s.defaultCount);
+    }
     requirements[iso] = row;
+    maxRequirements[iso] = maxRow;
   }
 
   const project: Project = {
@@ -153,6 +178,7 @@ export function createProject(db: DB, opts: CreateProjectOpts): Project {
     employees,
     shifts,
     requirements,
+    maxRequirements,
     rules,
     globalRules,
     schedule: null,
@@ -171,23 +197,46 @@ export function newShiftFor(project: Project): Project['shifts'][number] {
     startTime: '08:00',
     endTime: '17:00',
     crossDay: false,
+    demandMode: 'fixed',
     defaultCount: 1,
+    defaultMaxCount: 2,
     allowConsecutive: true,
     maxConsecutiveDays: 0,
     fairnessWeight: 2,
+    isNight: false,
     note: '',
     color: project.shifts.length % 10,
   };
 }
 
 /** 新增班次后，为所有日期补齐该班次的默认需求 */
-export function prefillShiftRequirements(project: Project, shiftId: string, count: number) {
+export function prefillShiftRequirements(project: Project, shiftId: string, count: number, maxCount?: number) {
   const days = daysInMonth(project.year, project.month);
+  const shift = project.shifts.find((s) => s.id === shiftId);
   for (let d = 0; d < days; d++) {
     const iso = dateISO(project.year, project.month, d + 1);
     if (!project.requirements[iso]) project.requirements[iso] = {};
-    if (project.requirements[iso][shiftId] === undefined) {
+    if (!project.maxRequirements[iso]) project.maxRequirements[iso] = {};
+    if (project.requirements[iso][shiftId] === undefined && shift?.demandMode !== 'auto') {
       project.requirements[iso][shiftId] = count;
+    }
+    if (project.maxRequirements[iso][shiftId] === undefined && shift?.demandMode === 'range') {
+      project.maxRequirements[iso][shiftId] = Math.max(maxCount ?? count, count);
+    }
+  }
+}
+
+/** 班次切换为 range 模式时，为缺失的日期补齐默认最多人数 */
+export function ensureMaxRequirements(project: Project, shiftId: string) {
+  const shift = project.shifts.find((s) => s.id === shiftId);
+  if (!shift) return;
+  const days = daysInMonth(project.year, project.month);
+  for (let d = 0; d < days; d++) {
+    const iso = dateISO(project.year, project.month, d + 1);
+    if (!project.maxRequirements[iso]) project.maxRequirements[iso] = {};
+    const minV = project.requirements[iso]?.[shiftId] ?? shift.defaultCount;
+    if (project.maxRequirements[iso][shiftId] === undefined) {
+      project.maxRequirements[iso][shiftId] = Math.max(shift.defaultMaxCount, minV);
     }
   }
 }
@@ -197,6 +246,9 @@ export function removeShiftEverywhere(project: Project, shiftId: string) {
   project.shifts = project.shifts.filter((s) => s.id !== shiftId);
   for (const iso of Object.keys(project.requirements)) {
     delete project.requirements[iso][shiftId];
+  }
+  for (const iso of Object.keys(project.maxRequirements)) {
+    delete project.maxRequirements[iso][shiftId];
   }
   project.rules = project.rules.filter((r) => r.shiftId !== shiftId);
   for (const emp of project.employees) {

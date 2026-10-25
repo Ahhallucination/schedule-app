@@ -42,12 +42,13 @@ export default function OverviewPage({ onNavigate }: { onNavigate: (p: PageId) =
 
   const hasSchedule = !!active.schedule;
   const reqCount = Object.values(active.requirements).reduce(
-    (sum, row) => sum + Object.values(row).reduce((a, b) => a + (b || 0), 0), 0
+    (sum, row) => sum + active.shifts.reduce((a, s) => a + (s.demandMode === 'auto' ? 0 : (row[s.id] || 0)), 0), 0
   );
+  const hasDemand = reqCount > 0 || active.shifts.some((s) => s.demandMode === 'auto');
   const steps: { label: string; done: boolean; detail: string; page: PageId }[] = [
     { label: '员工', done: active.employees.length > 0, detail: `${active.employees.filter((e) => e.active).length} 人在岗`, page: 'employees' },
     { label: '班次', done: active.shifts.length > 0, detail: `${active.shifts.length} 个班次`, page: 'shifts' },
-    { label: '人力需求', done: reqCount > 0, detail: reqCount > 0 ? `共需 ${reqCount} 人次` : '尚未设置', page: 'requirements' },
+    { label: '人力需求', done: hasDemand, detail: hasDemand ? (reqCount > 0 ? `共需 ${reqCount} 人次` : '自动模式') : '尚未设置', page: 'requirements' },
     { label: '排班规则', done: true, detail: `${active.rules.length} 条特殊要求`, page: 'rules' },
     { label: '排班结果', done: hasSchedule, detail: hasSchedule ? (active.scheduleMeta ? `${active.scheduleMeta.total} 分` : '已生成') : '未生成', page: 'schedule' },
   ];

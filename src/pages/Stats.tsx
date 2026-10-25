@@ -3,7 +3,21 @@ import { useStore } from '../store';
 import { Btn, Card, Empty, PageHeader, useToast } from '../components/ui';
 import { dateISO, daysInMonth, isWeekend, monthLabel, weekdayOf, WEEKDAY_NAMES } from '../utils';
 import { evaluateProject } from '../engine/input';
+import { effMin } from '../engine/types';
 import { exportProjectExcel } from '../excel';
+
+/** 按需求模式渲染每日某班次的「实际/需求」单元格文字 */
+function demandCellText(input: any, d: number, s: number, f: number): { text: string; short: boolean; over: boolean } {
+  const mode = input.demandMode[s];
+  const req = input.demand[d][s];
+  if (mode === 'auto') return { text: `${f}`, short: false, over: false };
+  if (mode === 'min') return { text: `${f} / ≥${req}`, short: f < req, over: false };
+  if (mode === 'range') {
+    const max = Math.max(input.maxDemand[d]?.[s] ?? req, req);
+    return { text: `${f} / ${req}~${max}`, short: f < req, over: f > max };
+  }
+  return { text: `${f} / ${req}`, short: f < req, over: f > req };
+}
 
 export default function StatsPage() {
   const { active } = useStore();
@@ -27,12 +41,12 @@ export default function StatsPage() {
 
   const { evalResult, built } = ev;
   const input = built.input;
-  const demand = input.demand;
   const filled = evalResult.filled;
+  const hasNight = input.night.some((n) => n);
 
   const dayGap = (d: number) => {
     let gap = 0;
-    for (let s = 0; s < input.shifts.length; s++) gap += Math.max(0, demand[d][s] - filled[d][s]);
+    for (let s = 0; s < input.shifts.length; s++) gap += Math.max(0, effMin(input, d, s) - filled[d][s]);
     return gap;
   };
 
@@ -111,13 +125,11 @@ export default function StatsPage() {
                       <span className={`ml-2 text-xs ${we ? 'text-rose-400' : 'text-slate-400'}`}>周{WEEKDAY_NAMES[weekdayOf(project.year, project.month, d + 1)]}</span>
                     </td>
                     {input.shifts.map((s, si) => {
-                      const req = demand[d][si];
                       const f = filled[d][si];
-                      const short = f < req;
-                      const over = f > req;
+                      const cell = demandCellText(input, d, si, f);
                       return (
-                        <td key={s.id} className={`px-3 py-2 text-center ${short ? 'text-rose-600 font-medium' : over ? 'text-amber-600' : 'text-slate-600'}`}>
-                          {f} / {req}
+                        <td key={s.id} className={`px-3 py-2 text-center ${cell.short ? 'text-rose-600 font-medium' : cell.over ? 'text-amber-600' : 'text-slate-600'}`}>
+                          {cell.text}
                         </td>
                       );
                     })}
@@ -143,6 +155,15 @@ export default function StatsPage() {
                 {input.shifts.map((s) => (
                   <th key={s.id} className="px-3 py-2.5 text-center font-medium">{s.name}</th>
                 ))}
+                {hasNight && (
+                  <>
+                    <th className="px-3 py-2.5 text-center font-medium">夜班次数</th>
+                    <th className="px-3 py-2.5 text-center font-medium">连续段</th>
+                    <th className="px-3 py-2.5 text-center font-medium">最长连夜</th>
+                    <th className="px-3 py-2.5 text-center font-medium">孤立夜班</th>
+                    {input.nightMode !== 'spread' && <th className="px-3 py-2.5 text-center font-medium">连续目标</th>}
+                  </>
+                )}
                 <th className="px-3 py-2.5 text-center font-medium">最长连续</th>
                 <th className="px-3 py-2.5 text-center font-medium">目标</th>
               </tr>
@@ -159,6 +180,21 @@ export default function StatsPage() {
                     {input.shifts.map((_, s) => (
                       <td key={s} className="px-3 py-2 text-center text-slate-500">{st.shiftCnt[s]}</td>
                     ))}
+                    {hasNight && (
+                      <>
+                        <td className="px-3 py-2 text-center text-slate-500">{st.nights}</td>
+                        <td className="px-3 py-2 text-center text-slate-500">{st.nightRuns}</td>
+                        <td className="px-3 py-2 text-center text-slate-500">{st.maxNightRun}</td>
+                        <td className={`px-3 py-2 text-center ${st.isolatedNights > 0 && st.nights > 1 ? 'text-amber-600 font-medium' : 'text-slate-500'}`}>{st.isolatedNights}</td>
+                        {input.nightMode !== 'spread' && (
+                          <td className="px-3 py-2 text-center">
+                            {st.nightTargetMet === null ? <span className="text-slate-300">—</span>
+                              : st.nightTargetMet ? <span className="text-emerald-600">已满足</span>
+                              : <span className="text-amber-600">未满足</span>}
+                          </td>
+                        )}
+                      </>
+                    )}
                     <td className="px-3 py-2 text-center text-slate-500">{st.maxRun} 天</td>
                     <td className="px-3 py-2 text-center">
                       {emp.targetWorkDays != null ? (

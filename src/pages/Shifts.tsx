@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { useStore } from '../store';
 import { Btn, Card, Confirm, Empty, Field, Modal, NumInput, Sel, TextInput, Toggle, useToast, Badge, PageHeader } from '../components/ui';
-import { SHIFT_PALETTE } from '../types';
+import { DEMAND_MODE_INFO, SHIFT_PALETTE, type DemandMode } from '../types';
 import type { Shift } from '../types';
 import { fmtMinutes, shiftCrossDay, parseHM, shiftDurationMinutes } from '../utils';
-import { newShiftFor, prefillShiftRequirements, removeShiftEverywhere } from '../storage';
+import { ensureMaxRequirements, newShiftFor, prefillShiftRequirements, removeShiftEverywhere } from '../storage';
 
 export default function ShiftsPage() {
   const { active, mutate } = useStore();
@@ -29,6 +29,8 @@ export default function ShiftsPage() {
       name: s.name.trim(),
       shortLabel: s.shortLabel.trim() || s.name.trim().slice(0, 2),
       crossDay,
+      demandMode: s.demandMode ?? 'fixed',
+      defaultMaxCount: Math.max(s.defaultMaxCount ?? s.defaultCount, s.defaultCount),
     };
     mutate((p) => {
       const idx = p.shifts.findIndex((x) => x.id === clean.id);
@@ -36,8 +38,9 @@ export default function ShiftsPage() {
         p.shifts[idx] = clean;
       } else {
         p.shifts.push(clean);
-        prefillShiftRequirements(p, clean.id, clean.defaultCount);
       }
+      prefillShiftRequirements(p, clean.id, clean.defaultCount, clean.defaultMaxCount);
+      if (clean.demandMode === 'range') ensureMaxRequirements(p, clean.id);
     });
     setEditShift(null);
     toast(isNew ? '已创建班次并初始化每日需求' : '已保存班次', 'success');
@@ -89,8 +92,16 @@ export default function ShiftsPage() {
                   </div>
                 </div>
                 <div className="w-32">
-                  <div className="text-sm text-slate-600">{s.defaultCount} 人/天</div>
-                  <div className="text-xs text-slate-400">默认需求</div>
+                  <div className="flex items-center gap-1.5">
+                    <Badge tone={s.demandMode === 'auto' ? 'slate' : 'indigo'}>{DEMAND_MODE_INFO[s.demandMode]?.short ?? '固定'}</Badge>
+                    {s.isNight && <Badge tone="rose">夜班</Badge>}
+                  </div>
+                  <div className="text-xs text-slate-400 mt-1">
+                    {s.demandMode === 'fixed' && `固定 ${s.defaultCount} 人/天`}
+                    {s.demandMode === 'min' && `至少 ${s.defaultCount} 人/天`}
+                    {s.demandMode === 'range' && `${s.defaultCount}~${s.defaultMaxCount} 人/天`}
+                    {s.demandMode === 'auto' && '按员工目标自动排班'}
+                  </div>
                 </div>
                 <div className="w-44">
                   <div className="text-sm text-slate-600">
@@ -148,10 +159,41 @@ export default function ShiftsPage() {
                 {shiftCrossDay(editShift.startTime, editShift.endTime) && '，跨天（次日结束）'}
               </div>
             )}
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="默认每日需求人数">
-                <NumInput value={editShift.defaultCount} min={0} max={999} onChange={(v) => setEditShift({ ...editShift, defaultCount: v ?? 0 })} />
-              </Field>
+            <Field label="人力需求模式">
+              <div className="grid grid-cols-2 gap-2">
+                {(Object.keys(DEMAND_MODE_INFO) as DemandMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setEditShift({ ...editShift, demandMode: m })}
+                    className={`text-left px-3 py-2 rounded-lg border text-sm transition-colors ${
+                      editShift.demandMode === m ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600 hover:border-slate-300'
+                    }`}
+                  >
+                    <span className="font-medium block">{DEMAND_MODE_INFO[m].label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="text-xs text-slate-400 mt-2 bg-slate-50 rounded-lg px-3 py-2 leading-relaxed">
+                {DEMAND_MODE_INFO[editShift.demandMode].desc}
+              </div>
+            </Field>
+
+            {editShift.demandMode !== 'auto' && (
+              <div className="grid grid-cols-2 gap-3">
+                <Field label={editShift.demandMode === 'fixed' ? '默认每日人数' : '默认最少人数'}>
+                  <NumInput value={editShift.defaultCount} min={0} max={999} onChange={(v) => setEditShift({ ...editShift, defaultCount: v ?? 0 })} />
+                </Field>
+                {editShift.demandMode === 'range' && (
+                  <Field label="默认最多人数" hint="范围上限，可按日期单独调整">
+                    <NumInput value={editShift.defaultMaxCount} min={Math.max(1, editShift.defaultCount)} max={999}
+                      onChange={(v) => setEditShift({ ...editShift, defaultMaxCount: Math.max(editShift.defaultCount, v ?? editShift.defaultCount) })} />
+                  </Field>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 items-end">
               <Field label="分配公平权重" hint="越高表示该班次越需要均匀分配">
                 <Sel value={editShift.fairnessWeight} onChange={(v) => setEditShift({ ...editShift, fairnessWeight: Number(v) as 1 | 2 | 3 })}>
                   <option value={1}>低</option>
@@ -159,7 +201,19 @@ export default function ShiftsPage() {
                   <option value={3}>高（如夜班）</option>
                 </Sel>
               </Field>
+              <div className="pb-1">
+                <Toggle
+                  checked={editShift.isNight}
+                  onChange={(v) => setEditShift({ ...editShift, isNight: v })}
+                  label="标记为夜班"
+                />
+              </div>
             </div>
+            {editShift.isNight && (
+              <div className="text-xs text-slate-400 bg-indigo-50/60 rounded-lg px-3 py-2">
+                该班次已标记为夜班：在「排班规则 → 夜班排布策略」中设置的「均衡分散 / 尽量连续 / 指定连续天数」会作用于该班次。多个夜班班次可同时标记。
+              </div>
+            )}
             <div className="flex items-center gap-5">
               <Toggle
                 checked={editShift.allowConsecutive}

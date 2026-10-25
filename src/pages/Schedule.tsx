@@ -77,8 +77,11 @@ export default function SchedulePage({ solveTrigger }: { solveTrigger: number })
     const activeEmps = project.employees.filter((e) => e.active).length;
     if (activeEmps === 0) { toast('没有可排班的员工，请先在「员工管理」添加员工', 'error'); return; }
     if (project.shifts.length === 0) { toast('没有班次，请先在「班次管理」创建班次', 'error'); return; }
-    const demandTotal = Object.values(project.requirements).reduce((a, row) => a + Object.values(row).reduce((x, y) => x + (y || 0), 0), 0);
-    if (demandTotal === 0) { toast('人力需求为空，请先在「人力需求」设置每天需要的人数', 'error'); return; }
+    const autoShifts = project.shifts.filter((s) => s.demandMode === 'auto');
+    const demandTotal = Object.values(project.requirements).reduce(
+      (a, row) => a + project.shifts.reduce((x, s) => x + (s.demandMode === 'auto' ? 0 : (row[s.id] || 0)), 0), 0
+    );
+    if (demandTotal === 0 && autoShifts.length === 0) { toast('人力需求为空，请先在「人力需求」设置每天需要的人数', 'error'); return; }
     if (mode === 'reopt' && !project.schedule) { toast('还没有排班结果，请先「自动排班」', 'warn'); return; }
 
     cancelRef.current = false;
@@ -282,7 +285,7 @@ export default function SchedulePage({ solveTrigger }: { solveTrigger: number })
                   <Checklist ok={project.employees.filter((e) => e.active).length > 0} label={`员工 ${project.employees.filter((e) => e.active).length} 名`} />
                   <Checklist ok={project.shifts.length > 0} label={`班次 ${project.shifts.length} 个`} />
                   <Checklist
-                    ok={Object.values(project.requirements).some((row) => Object.values(row).some((v) => (v || 0) > 0))}
+                    ok={project.shifts.some((s) => s.demandMode === 'auto') || Object.values(project.requirements).some((row) => project.shifts.some((s) => s.demandMode !== 'auto' && (row[s.id] || 0) > 0))}
                     label="人力需求已设置"
                   />
                 </div>
@@ -693,7 +696,18 @@ function CellPopover({
                 <Row k="与下次休息间隔" v={`${explain.restGapNext.hours} 小时 ${explain.restGapNext.ok ? '✓' : '⚠ 不足'}`} warn={!explain.restGapNext.ok} />
               )}
               {explain.staffing && (
-                <Row k="当日该班人力" v={`${explain.staffing.cur} / 需 ${explain.staffing.req} 人`} warn={explain.staffing.cur < explain.staffing.req} />
+                <StaffingRow s={explain.staffing} />
+              )}
+              {explain.night && (
+                <>
+                  <Row k="本月夜班" v={`${explain.night.total} 次`} />
+                  <Row k="连续夜班段" v={`${explain.night.runs} 段`} />
+                  <Row k="最长连续夜班" v={`${explain.night.maxRun} 天`} />
+                  <Row k="孤立夜班" v={`${explain.night.isolated} 次`} warn={explain.night.isolated > 0 && explain.night.total > 1} />
+                  {explain.night.targetMet !== null && (
+                    <Row k="连续排布目标" v={explain.night.targetMet ? '已满足' : '未满足'} warn={!explain.night.targetMet} />
+                  )}
+                </>
               )}
               {explain.ruleHits.map((r, i) => (
                 <Row key={i} k={r.satisfied ? '✓' : '⚠'} v={r.text} warn={!r.satisfied} />
@@ -716,4 +730,17 @@ function Row({ k, v, warn }: { k: string; v: string; warn?: boolean }) {
       <span className={`text-right ${warn ? 'text-amber-600' : 'text-slate-600'}`}>{v}</span>
     </div>
   );
+}
+
+/** 按需求模式渲染「当日该班人力」信息 */
+function StaffingRow({ s }: { s: { cur: number; req: number; max: number | null; mode: 'fixed' | 'min' | 'range' | 'auto' } }) {
+  const { cur, req, max, mode } = s;
+  if (mode === 'auto') return <Row k="当日该班人力" v={`${cur} 人（自动模式）`} />;
+  if (mode === 'min') return <Row k="当日该班人力" v={`${cur} / 最低 ${req} 人`} warn={cur < req} />;
+  if (mode === 'range') {
+    const mx = Math.max(max ?? req, req);
+    const warn = cur < req || cur > mx;
+    return <Row k="当日该班人力" v={`${cur} / ${req}~${mx} 人`} warn={warn} />;
+  }
+  return <Row k="当日该班人力" v={`${cur} / 需 ${req} 人`} warn={cur < req} />;
 }

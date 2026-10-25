@@ -15,6 +15,29 @@ function fairnessRate(counts: number[]): number {
   return Math.max(0, Math.min(1, 1 - sd / (mean + 2)));
 }
 
+/** 统计某员工排班行中的夜班 run 结构（v1.1.0） */
+function computeNightStats(input: SolveInput, row: AssignMat[number]): {
+  total: number; runs: number[]; maxLen: number; isolated: number;
+} {
+  const D = input.days;
+  const S = input.shifts.length;
+  const night = input.night;
+  let total = 0;
+  const runs: number[] = [];
+  let run = 0;
+  for (let d = 0; d < D; d++) {
+    const v = row[d];
+    const isNight = v !== null && v !== undefined && night[v as number];
+    if (isNight) { run++; total++; }
+    else if (run > 0) { runs.push(run); run = 0; }
+  }
+  if (run > 0) runs.push(run);
+  const isolated = runs.filter((l) => l === 1).length;
+  const maxLen = runs.length ? Math.max(...runs) : 0;
+  void S;
+  return { total, runs, maxLen, isolated };
+}
+
 export function evaluateSchedule(input: SolveInput, model: Model, A: AssignMat): EvalResult {
   const E = input.employees.length;
   const D = input.days;
@@ -29,23 +52,32 @@ export function evaluateSchedule(input: SolveInput, model: Model, A: AssignMat):
   let shortageCount = 0;
   let extraCount = 0;
 
-  // 人力需求
+  // 人力需求（按模式评估）
   for (let d = 0; d < D; d++) {
     for (let s = 0; s < S; s++) {
+      const mode = input.demandMode[s];
+      if (mode === 'auto') continue; // 不设置人力需求：不产生缺口/超员
       const req = input.demand[d][s];
-      demandTotal += req;
       const f = ctx.filled[d][s];
+      if (mode === 'fixed' || mode === 'range') demandTotal += req;
+      else if (mode === 'min') demandTotal += req;
       if (f < req) {
         shortageCount += req - f;
         violations.push({
           emp: -1, day: d, shift: s, hard: true, kind: 'shortage',
-          message: `${dayLabel(input, d)}「${shiftName(input, s)}」需求 ${req} 人，当前仅安排 ${f} 人，缺 ${req - f} 人`,
+          message: `${dayLabel(input, d)}「${shiftName(input, s)}」${mode === 'min' ? '最低要求' : '需求'} ${req} 人，当前仅安排 ${f} 人，缺 ${req - f} 人`,
         });
-      } else if (f > req) {
+      } else if (mode === 'fixed' && f > req) {
         extraCount += f - req;
         violations.push({
           emp: -1, day: d, shift: s, hard: false, kind: 'extra',
           message: `${dayLabel(input, d)}「${shiftName(input, s)}」需求 ${req} 人，当前安排了 ${f} 人（超员 ${f - req} 人）`,
+        });
+      } else if (mode === 'range' && f > Math.max(input.maxDemand[d]?.[s] ?? req, req)) {
+        const max = Math.max(input.maxDemand[d]?.[s] ?? req, req);
+        violations.push({
+          emp: -1, day: d, shift: s, hard: true, kind: 'overMax',
+          message: `${dayLabel(input, d)}「${shiftName(input, s)}」人数上限 ${max} 人，当前安排了 ${f} 人（超出 ${f - max} 人）`,
         });
       }
     }
@@ -201,6 +233,19 @@ export function evaluateSchedule(input: SolveInput, model: Model, A: AssignMat):
       }
     }
 
+    // 夜班统计（v1.1.0）：仅统计标记为夜班的班次
+    const night = computeNightStats(input, A[e]);
+    let nightTargetMet: boolean | null = null;
+    if (input.nightMode !== 'spread' && night.total > 0) {
+      if (night.total === 1) {
+        nightTargetMet = true; // 只上 1 次夜班属正常，不要求凑连续
+      } else if (input.nightMode === 'targeted') {
+        nightTargetMet = night.runs.every((len) => len === input.nightTarget);
+      } else {
+        nightTargetMet = night.isolated === 0;
+      }
+    }
+
     perEmp.push({
       wd: ctx.wd[e],
       rest: D - ctx.wd[e],
@@ -209,6 +254,11 @@ export function evaluateSchedule(input: SolveInput, model: Model, A: AssignMat):
       maxRun,
       runs,
       targetDev: emp.targetWorkDays != null ? ctx.wd[e] - emp.targetWorkDays : 0,
+      nights: night.total,
+      nightRuns: night.runs.length,
+      maxNightRun: night.maxLen,
+      isolatedNights: night.isolated,
+      nightTargetMet,
     });
   }
 
@@ -250,7 +300,10 @@ export interface CellExplain {
   restGapPrev: { hours: number; ok: boolean } | null;
   restGapNext: { hours: number; ok: boolean } | null;
   ruleHits: { text: string; satisfied: boolean }[];
-  staffing: { cur: number; req: number } | null;
+  staffing: { cur: number; req: number; max: number | null; mode: import('./types').EDemandMode } | null;
+  night: {
+    total: number; runs: number; maxRun: number; isolated: number; targetMet: boolean | null;
+  } | null;
   notes: string[];
 }
 
@@ -303,6 +356,24 @@ export function explainCell(
     notes.push(`目标出勤 ${emp.targetWorkDays}±${emp.targetTolerance} 天，当前已安排 ${stat.wd} 天`);
   }
 
+  // 夜班统计（v1.1.0）
+  const nightStats = computeNightStats(input, A[e]);
+  const hasNight = nightStats.total > 0;
+  const anyNightShift = input.night.some((n) => n);
+  const night = anyNightShift ? {
+    total: nightStats.total,
+    runs: nightStats.runs.length,
+    maxRun: nightStats.maxLen,
+    isolated: nightStats.isolated,
+    targetMet: input.nightMode !== 'spread' && hasNight
+      ? (nightStats.total === 1
+          ? true
+          : input.nightMode === 'targeted'
+            ? nightStats.runs.every((len) => len === input.nightTarget)
+            : nightStats.isolated === 0)
+      : null,
+  } : null;
+
   return {
     empName: emp.name,
     dateLabel: dayLabel(input, d),
@@ -317,7 +388,8 @@ export function explainCell(
     restGapPrev: gapInfo(prevWorked, d),
     restGapNext: gapInfo(d, nextWorked),
     ruleHits,
-    staffing: s >= 0 ? { cur: res.filled[d][s], req: input.demand[d][s] } : null,
+    staffing: s >= 0 ? { cur: res.filled[d][s], req: input.demand[d][s], max: input.maxDemand[d]?.[s] ?? null, mode: input.demandMode[s] } : null,
+    night,
     notes,
   };
 }

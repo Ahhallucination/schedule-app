@@ -31,6 +31,31 @@ export const REST_COLOR: ShiftColor = {
   bg: 'bg-slate-100', text: 'text-slate-400', hexBg: 'FFF1F5F9', hexText: 'FF94A3B8', dot: 'bg-slate-400',
 };
 
+/**
+ * 班次人力需求模式（v1.1.0）
+ * - fixed：固定人数（原有模式，尽量精确满足指定人数）
+ * - min：不少于指定人数（满足最低值即可，可按公平性/目标继续加人）
+ * - range：人数范围（最少~最多，超出上限不可继续安排）
+ * - auto：不设置人力需求，根据员工目标出勤天数与规则自动排班
+ */
+export type DemandMode = 'fixed' | 'min' | 'range' | 'auto';
+
+export const DEMAND_MODE_INFO: Record<DemandMode, { label: string; short: string; desc: string }> = {
+  fixed:  { label: '固定人数', short: '固定',   desc: '每个班次按指定人数安排，算法尽量精确满足指定人数；无法满足时明确报告缺口' },
+  min:    { label: '不少于指定人数', short: '至少',  desc: '达到最低人数即可；其余人员根据公平性、员工目标出勤天数等规则安排，不强制凑到某个固定数字' },
+  range:  { label: '人数范围', short: '范围',   desc: '人数必须控制在最少~最多之间；不足最低人数报告缺口，超过上限则不再向该班次安排人员' },
+  auto:   { label: '不设置人力需求', short: '自动',   desc: '不设最低/固定/最高人数，算法根据员工目标出勤天数、可用性、连续限制等自动生成合理排班' },
+};
+
+/** 夜班排布策略（v1.1.0） */
+export type NightMode = 'spread' | 'consecutive' | 'targeted';
+
+export const NIGHT_MODE_INFO: Record<NightMode, { label: string; desc: string }> = {
+  spread:      { label: '均衡分散', desc: '将夜班尽量均匀分布在整个排班周期内（原有默认逻辑）' },
+  consecutive: { label: '尽量连续', desc: '员工承担多个夜班时，尽量安排在相邻日期形成连续夜班段，减少孤立的单日夜班' },
+  targeted:    { label: '指定连续天数', desc: '每段连续夜班尽量接近指定天数（软目标）；硬约束不允许时会优先遵守硬约束' },
+};
+
 /** 班次（完全自定义，不写死任何班次） */
 export interface Shift {
   id: string;
@@ -40,14 +65,20 @@ export interface Shift {
   startTime: string; // "08:00"
   endTime: string;   // "17:00"
   crossDay: boolean; // 是否跨天（end <= start 时自动为 true）
-  /** 默认每日需求人数（用于初始化人力需求表） */
+  /** 人力需求模式（默认 fixed，兼容旧项目） */
+  demandMode: DemandMode;
+  /** 默认每日需求人数：fixed=固定人数；min/range=最少人数（用于初始化人力需求表） */
   defaultCount: number;
+  /** range 模式默认最多人数（其余模式忽略） */
+  defaultMaxCount: number;
   /** 是否允许员工连续安排该班次 */
   allowConsecutive: boolean;
   /** 允许连续时最多连续天数，0 = 不限 */
   maxConsecutiveDays: number;
   /** 该班次分配公平的优先级 1低 2中 3高 */
   fairnessWeight: 1 | 2 | 3;
+  /** 夜班标记：参与「夜班排布策略」的班次（连续/分散），不依赖名称判断 */
+  isNight: boolean;
   note: string;
   /** 调色板索引 */
   color: number;
@@ -119,6 +150,10 @@ export interface GlobalRules {
   comfortConsecutiveDays: number;
   /** 两次工作之间至少休息 N 小时（硬，按班次实际时间计算） */
   minRestHours: number;
+  /** 夜班排布策略（v1.1.0） */
+  nightMode: NightMode;
+  /** targeted 模式下每段连续夜班的目标天数 */
+  nightTargetDays: number;
   /** 软约束权重 1-5 */
   weights: {
     fairnessShift: number;   // 班次分配公平（含夜班公平）
@@ -134,6 +169,8 @@ export function defaultGlobalRules(): GlobalRules {
     maxConsecutiveWorkDays: 6,
     comfortConsecutiveDays: 5,
     minRestHours: 12,
+    nightMode: 'spread',
+    nightTargetDays: 2,
     weights: { fairnessShift: 4, fairnessWork: 3, fairnessWeekend: 3, preference: 3, avoidConsecutive: 2 },
   };
 }
@@ -161,8 +198,10 @@ export interface Project {
   updatedAt: number;
   employees: Employee[];
   shifts: Shift[];
-  /** dateISO -> shiftId -> 需求人数 */
+  /** dateISO -> shiftId -> 需求人数（fixed=固定；min/range=最少；auto 模式忽略） */
   requirements: Record<string, Record<string, number>>;
+  /** dateISO -> shiftId -> 最多人数（仅 range 模式使用） */
+  maxRequirements: Record<string, Record<string, number>>;
   /** 员工特殊要求 */
   rules: SpecialRule[];
   globalRules: GlobalRules;

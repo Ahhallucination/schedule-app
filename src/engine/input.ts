@@ -1,7 +1,7 @@
 // 数据桥接：领域模型（Project） ↔ 引擎输入（SolveInput）
 import type { Employee, Project, SpecialRule } from '../types';
 import { clamp, dateISO, daysInMonth, isWeekend, parseHM, parseISODate, shiftCrossDay } from '../utils';
-import type { EngEmployee, EngRule, EngShift, EvalResult, SolveInput, Weights } from './types';
+import type { EDemandMode, EngEmployee, EngRule, EngShift, EvalResult, SolveInput, Weights } from './types';
 import { buildModel, type Model } from './model';
 import type { AssignMat } from './cost';
 import { evaluateSchedule } from './evaluate';
@@ -53,13 +53,28 @@ export function buildSolveInput(project: Project): BuiltInput {
     };
   });
 
-  // 人力需求矩阵
+  // 人力需求矩阵 + 需求模式 + range 上限
   const demand: number[][] = [];
+  const maxDemand: number[][] = [];
+  const demandMode: EDemandMode[] = project.shifts.map((s) => s.demandMode ?? 'fixed');
   for (let d = 0; d < days; d++) {
     const iso = dateISO(year, month, d + 1);
     const row = project.shifts.map((s) => project.requirements[iso]?.[s.id] ?? 0);
+    const maxRow = project.shifts.map((s, i) => {
+      const mn = row[i];
+      const mx = project.maxRequirements?.[iso]?.[s.id];
+      return mx !== undefined ? Math.max(mx, mn) : Math.max(s.defaultMaxCount ?? mn, mn);
+    });
     demand.push(row);
+    maxDemand.push(maxRow);
   }
+
+  // 夜班标记
+  const night = project.shifts.map((s) => !!s.isNight);
+  const grNightMode = project.globalRules.nightMode ?? 'spread';
+  const nightMode: 'spread' | 'consecutive' | 'targeted' =
+    grNightMode === 'consecutive' || grNightMode === 'targeted' ? grNightMode : 'spread';
+  const nightTarget = Math.max(1, Math.min(10, project.globalRules.nightTargetDays ?? 2));
 
   // 特殊规则 -> 引擎规则（日期范围裁剪到本月）
   const rules: EngRule[] = [];
@@ -103,6 +118,7 @@ export function buildSolveInput(project: Project): BuiltInput {
 
   const input: SolveInput = {
     year, month, days, employees, shifts, demand, rules,
+    demandMode, maxDemand, night, nightMode, nightTarget,
     lockedMask, initial,
     weights,
     maxConsec: Math.max(1, project.globalRules.maxConsecutiveWorkDays),

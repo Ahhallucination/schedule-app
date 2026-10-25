@@ -1,7 +1,8 @@
 // 局部搜索优化：确定性、时间预算可控、支持取消、不冻结界面
-// 移动类型：补缺调入 / 同日转移 / 同日班次交换 / 周末↔工作日同班次换日
+// 移动类型：补缺调入 / 同日转移 / 同日班次交换 / 周末↔工作日同班次换日 / 跨日交换 / 夜班重定位
 import type { Model } from './model';
 import type { SolveInput } from './types';
+import { effMin } from './types';
 import { applyChange, demandSlotCost, empCost, empHardViol, makeCostCtx, type AssignMat, type CostCtx } from './cost';
 
 export interface ImproveOpts {
@@ -126,7 +127,7 @@ export async function improveSchedule(
     // --- 移动1：缺口补员（休息 → 上班） ---
     for (let d = 0; d < D && !cancelled; d++) {
       for (let s = 0; s < S; s++) {
-        while (ctx.filled[d][s] < input.demand[d][s]) {
+        while (ctx.filled[d][s] < effMin(input, d, s)) {
           let done = false;
           for (const emp of input.employees) {
             const e = emp.idx;
@@ -277,6 +278,41 @@ export async function improveSchedule(
             }
             await maybeYield();
             if (cancelled) break outer;
+          }
+        }
+      }
+    }
+    if (cancelled) break outer;
+
+    // --- 移动6：夜班重定位（v1.1.0 连续排布策略）---
+    // 把某员工的一个夜班日期移到其它日期（当天改休息、目标日改夜班，工作天数不变），
+    // 由成本函数（nightGroupCost）判断是否更连续，从而形成连续夜班段。
+    if (input.nightMode !== 'spread' && !cancelled) {
+      const nightShiftIdx: number[] = [];
+      for (let s = 0; s < S; s++) if (input.night[s]) nightShiftIdx.push(s);
+      if (nightShiftIdx.length > 0) {
+        for (let e = 0; e < E && !cancelled; e++) {
+          for (let d1 = 0; d1 < D; d1++) {
+            const s = A[e][d1];
+            if (s === null || !input.night[s] || isLocked(e, d1)) continue;
+            // 仅对“孤立夜班”优先尝试，减少无效遍历
+            const prevNight = d1 > 0 && A[e][d1 - 1] !== null && input.night[A[e][d1 - 1] as number];
+            const nextNight = d1 + 1 < D && A[e][d1 + 1] !== null && input.night[A[e][d1 + 1] as number];
+            const isolated = !prevNight && !nextNight;
+            // 尝试把夜班移到相邻日期（重点），也允许移动到其它休息日（配合 targeted 目标长度）
+            for (let d2 = 0; d2 < D; d2++) {
+              if (d2 === d1 || A[e][d2] !== null || isLocked(e, d2) || !model.allowed[e][d2][s]) continue;
+              const adjacent = Math.abs(d2 - d1) <= 3;
+              if (isolated && !adjacent) continue; // 孤立夜班只做短距离重定位，控制开销
+              if (tryMove([
+                { e, d: d1, v: null },
+                { e, d: d2, v: s },
+              ])) {
+                improvedAny = true;
+              }
+              await maybeYield();
+              if (cancelled) break outer;
+            }
           }
         }
       }

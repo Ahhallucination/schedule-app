@@ -1,5 +1,10 @@
 // 排班引擎类型定义（纯算法层，不依赖 UI / DOM）
 
+/** 人力需求模式（与领域层 types.ts 的 DemandMode 对应） */
+export type EDemandMode = 'fixed' | 'min' | 'range' | 'auto';
+/** 夜班排布策略 */
+export type ENightMode = 'spread' | 'consecutive' | 'targeted';
+
 export interface EngEmployee {
   idx: number;
   id: string;
@@ -60,8 +65,18 @@ export interface SolveInput {
   days: number;
   employees: EngEmployee[];
   shifts: EngShift[];
-  /** demand[day][shift] */
+  /** demand[day][shift]：fixed=固定人数；min/range=最少人数；auto 模式忽略 */
   demand: number[][];
+  /** 每个班次的人力需求模式 */
+  demandMode: EDemandMode[];
+  /** maxDemand[day][shift]：range 模式的最多人数 */
+  maxDemand: number[][];
+  /** 夜班标记：参与夜班排布策略的班次 */
+  night: boolean[];
+  /** 夜班排布策略 */
+  nightMode: ENightMode;
+  /** targeted 模式下每段连续夜班目标天数 */
+  nightTarget: number;
   rules: EngRule[];
   /** lockedMask[emp][day]：锁定后不可被算法改变 */
   lockedMask: boolean[][];
@@ -107,6 +122,16 @@ export interface EmpStat {
   maxRun: number;
   runs: number;
   targetDev: number;
+  /** 夜班统计（仅统计标记为夜班的班次） */
+  nights: number;
+  /** 连续夜班段数量 */
+  nightRuns: number;
+  /** 最长连续夜班天数 */
+  maxNightRun: number;
+  /** 孤立（单日）夜班次数 */
+  isolatedNights: number;
+  /** 连续排布目标达成情况：null = 不适用（均衡分散模式或无夜班） */
+  nightTargetMet: boolean | null;
 }
 
 export interface EvalResult {
@@ -133,4 +158,18 @@ export function empName(input: SolveInput, e: number): string {
 
 export function shiftName(input: SolveInput, s: number): string {
   return input.shifts[s]?.name ?? '?';
+}
+
+/** 某天某班次的有效最少人数（auto 模式 = 0） */
+export function effMin(input: SolveInput, d: number, s: number): number {
+  return input.demandMode[s] === 'auto' ? 0 : input.demand[d][s];
+}
+
+/** 某天某班次的有效最多人数（fixed = 需求值；min/auto = Infinity；range = maxDemand） */
+export function effMax(input: SolveInput, d: number, s: number): number {
+  switch (input.demandMode[s]) {
+    case 'fixed': return input.demand[d][s];
+    case 'range': return Math.max(input.maxDemand[d]?.[s] ?? input.demand[d][s], input.demand[d][s]);
+    default: return Infinity;
+  }
 }

@@ -1,6 +1,8 @@
 // 确定性贪心构造：锁定/指定班次预置 → 按稀缺度排序填充 → 目标出勤修复
+// v1.1.0：支持四种人力需求模式 + 夜班连续排布倾向
 import type { Model } from './model';
 import type { SolveInput } from './types';
+import { effMax, effMin } from './types';
 import {
   applyChange, empCost, empHardViol, makeCostCtx, UND,
   type AssignMat, type Cell, type CostCtx,
@@ -23,7 +25,9 @@ export interface ConstructResult {
   // 同班次连续偏好（blocking 启发式）：连续上同一班次可减少休息间隔冲突，
   // 也是实际排班（尤其夜班）的标准做法
   if (s !== null) {
-    const chainBonus = ctx.input.shifts[s].crossDay ? 8 : 4;
+    let chainBonus = ctx.input.shifts[s].crossDay ? 8 : 4;
+    // 夜班连续排布策略：标记为夜班且选择“尽量连续/指定天数”时，显著增强连班倾向
+    if (ctx.input.night[s] && ctx.input.nightMode !== 'spread') chainBonus = 34;
     if (d > 0 && A[e][d - 1] === s) after -= chainBonus;
     if (d + 1 < A[e].length && A[e][d + 1] === s) after -= chainBonus / 2;
   }
@@ -31,6 +35,23 @@ export interface ConstructResult {
 }
 
 export type ConstructOrder = 'scarcity' | 'lateFirst';
+
+/**
+ * 已达最少人数后继续向该班次安排一人的代价：
+ * - fixed：轻罚 2（原有语义，超员尽量避免）
+ * - min / auto：0（满足最低即可，超出按公平性/目标自由安排）
+ * - range：到上限时 500（上限不可突破），未到上限 0
+ */
+function overFillPenalty(input: SolveInput, ctx: CostCtx, d: number, s: number): number {
+  switch (input.demandMode[s]) {
+    case 'fixed':
+      return ctx.filled[d][s] >= effMin(input, d, s) ? 2 : 0;
+    case 'range':
+      return ctx.filled[d][s] >= effMax(input, d, s) ? 500 : 0;
+    default:
+      return 0;
+  }
+}
 
 export function constructSchedule(input: SolveInput, model: Model, order: ConstructOrder = 'scarcity'): ConstructResult {
   const E = input.employees.length;
@@ -72,10 +93,11 @@ export function constructSchedule(input: SolveInput, model: Model, order: Constr
   }
 
   // 4. 主填充：按稀缺度（可用池-缺口）排序，逐格挑选成本最低的候选
+  //    有效缺口 = 最少人数（fixed=固定；min/range=下限；auto=0，不参与需求填充）
   const slots: { d: number; s: number; need: number }[] = [];
   for (let d = 0; d < D; d++) {
     for (let s = 0; s < S; s++) {
-      const need = input.demand[d][s] - ctx.filled[d][s];
+      const need = effMin(input, d, s) - ctx.filled[d][s];
       if (need > 0) slots.push({ d, s, need });
     }
   }
@@ -94,7 +116,7 @@ export function constructSchedule(input: SolveInput, model: Model, order: Constr
 
   for (const slot of slots) {
     const { d, s } = slot;
-    while (ctx.filled[d][s] < input.demand[d][s]) {
+    while (ctx.filled[d][s] < effMin(input, d, s)) {
       let bestE = -1;
       let bestScore = Infinity;
       let bestHv = 0;
@@ -129,8 +151,8 @@ export function constructSchedule(input: SolveInput, model: Model, order: Constr
       let bestScore = Infinity;
       for (let s = 0; s < S; s++) {
         if (!model.allowed[emp.idx][d][s]) continue;
-        // 优先填补缺口（demandSlotCost 已包含在软成本以外的全局项，这里直接比较）
-        const shortBonus = ctx.filled[d][s] < input.demand[d][s] ? -1000 : 2;
+        // 优先填补缺口；已满时按模式给出超额代价（fixed 轻罚 / range 到上限重罚 / min 与 auto 不罚）
+        const shortBonus = ctx.filled[d][s] < effMin(input, d, s) ? -1000 : overFillPenalty(input, ctx, d, s);
         const { hv, soft } = tentativeScore(ctx, A, emp.idx, d, s);
         const score = hv * 1e6 + soft + shortBonus;
         if (score < bestScore) {
@@ -161,7 +183,7 @@ export function constructSchedule(input: SolveInput, model: Model, order: Constr
         if (input.lockedMask[e]?.[d]) continue;
         for (let s = 0; s < S; s++) {
           if (!model.allowed[e][d][s]) continue;
-          const shortBonus = ctx.filled[d][s] < input.demand[d][s] ? -1000 : 2;
+          const shortBonus = ctx.filled[d][s] < effMin(input, d, s) ? -1000 : overFillPenalty(input, ctx, d, s);
           const { hv, soft } = tentativeScore(ctx, A, e, d, s);
           const score = hv * 1e6 + soft + shortBonus;
           if (score < bestScore) {
@@ -172,6 +194,44 @@ export function constructSchedule(input: SolveInput, model: Model, order: Constr
         }
       }
       if (bestD < 0) break; // 无法再补，评估阶段报告
+      assign(e, bestD, bestS);
+    }
+  }
+
+  // 6b. 软性出勤目标补排（v1.1.0）：按目标出勤天数继续安排剩余日期。
+  //     这是「不设置人力需求（auto）」与「不少于指定人数（min）」模式的主要驱动：
+  //     需求缺口填满后，员工根据各自目标出勤天数继续被安排到可上的班次
+  //     （range 班次不超过上限；fixed 班次已满时轻微避让）。
+  const softGoal: { e: number; goal: number }[] = [];
+  for (const emp of input.employees) {
+    if (emp.targetWorkDays == null) continue;
+    if (emp.targetHard) continue; // 硬目标已在步骤 6 处理
+    if (ctx.wd[emp.idx] < emp.targetWorkDays) softGoal.push({ e: emp.idx, goal: emp.targetWorkDays });
+  }
+  softGoal.sort((a, b) => b.goal - a.goal || a.e - b.e);
+  for (const { e, goal } of softGoal) {
+    while (ctx.wd[e] < goal) {
+      let bestD = -1;
+      let bestS = -1;
+      let bestScore = Infinity;
+      for (let d = 0; d < D; d++) {
+        if (A[e][d] !== UND && A[e][d] !== null) continue;
+        if (input.lockedMask[e]?.[d]) continue;
+        for (let s = 0; s < S; s++) {
+          if (!model.allowed[e][d][s]) continue;
+          if (ctx.filled[d][s] >= effMax(input, d, s)) continue; // range 模式：上限不可突破
+          const overPen = overFillPenalty(input, ctx, d, s);
+          if (overPen >= 500) continue; // 已到 range 上限的班次不再安排
+          const { hv, soft } = tentativeScore(ctx, A, e, d, s);
+          const score = hv * 1e6 + soft + overPen;
+          if (score < bestScore) {
+            bestScore = score;
+            bestD = d;
+            bestS = s;
+          }
+        }
+      }
+      if (bestD < 0) break; // 无可排班次，目标作为软约束允许不达
       assign(e, bestD, bestS);
     }
   }

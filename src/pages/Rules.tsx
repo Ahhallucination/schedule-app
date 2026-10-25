@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useStore } from '../store';
 import { Btn, Card, Confirm, Empty, Field, Modal, NumInput, Sel, Segmented, TextInput, Toggle, useToast, Badge, PageHeader } from '../components/ui';
-import { RULE_TYPE_INFO, type RuleType, type SpecialRule } from '../types';
+import { NIGHT_MODE_INFO, RULE_TYPE_INFO, type NightMode, type RuleType, type SpecialRule } from '../types';
 import { dateISO, daysInMonth, uid, weekdayOf, WEEKDAY_NAMES } from '../utils';
 
 export default function RulesPage() {
@@ -98,6 +98,50 @@ export default function RulesPage() {
           </div>
         </Card>
       </div>
+
+      {/* 夜班排布策略（v1.1.0） */}
+      <Card className="p-5 mb-5">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div>
+            <div className="text-sm font-semibold text-slate-700">夜班排布策略</div>
+            <div className="text-xs text-slate-400 mt-0.5">
+              控制员工承担多个夜班时是「均衡分散」还是「尽量连续」。作用于「班次管理」中标记为夜班的班次。
+              {project.shifts.filter((s) => s.isNight).length === 0 && (
+                <span className="text-amber-500"> 当前还没有标记为夜班的班次，请先到「班次管理」勾选「标记为夜班」。</span>
+              )}
+            </div>
+          </div>
+        </div>
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-2">
+          {(Object.keys(NIGHT_MODE_INFO) as NightMode[]).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => mutate((p) => { p.globalRules.nightMode = m; })}
+              className={`text-left px-3 py-2.5 rounded-lg border transition-colors ${
+                gr.nightMode === m ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600 hover:border-slate-300'
+              }`}
+            >
+              <span className="text-sm font-medium block">{NIGHT_MODE_INFO[m].label}</span>
+              <span className="text-xs text-slate-400 block mt-0.5 leading-snug">{NIGHT_MODE_INFO[m].desc}</span>
+            </button>
+          ))}
+        </div>
+        {gr.nightMode === 'targeted' && (
+          <div className="mt-3 flex items-center gap-2 text-sm text-slate-600">
+            每段连续夜班目标
+            <NumInput className="!w-20 text-center" value={gr.nightTargetDays} min={2} max={7}
+              onChange={(v) => mutate((p) => { p.globalRules.nightTargetDays = v ?? 2; })} />
+            天
+            <span className="text-xs text-slate-400">（软目标：硬约束不允许时会优先遵守硬约束，并在结果中说明未达成原因）</span>
+          </div>
+        )}
+        {gr.nightMode !== 'spread' && (
+          <div className="mt-3 text-xs text-slate-400 bg-slate-50 rounded-lg px-3 py-2 leading-relaxed">
+            连续排布不会破坏「最大连续工作」「最大连续夜班」「班次间最短休息」等硬约束，也不会无故改变员工本月目标出勤天数，并尽量维持员工之间夜班总量的公平性。
+          </div>
+        )}
+      </Card>
 
       {/* 员工特殊要求 */}
       <Card className="p-5">

@@ -1,4 +1,5 @@
 // 成本函数：软约束成本 + 硬约束违反计数（构造与局部搜索共用）
+// 优先级分层（v1.1.0）：硬约束 > 人力需求合法性 > 员工出勤目标 > 夜班排布策略 > 整体公平性 > 员工软偏好
 import type { Model } from './model';
 import type { SolveInput } from './types';
 import { restGapMinutes } from './time';
@@ -111,6 +112,9 @@ export function empCost(ctx: CostCtx, A: AssignMat, e: number): number {
     }
   }
 
+  // 夜班排布策略（v1.1.0 软目标；优先级介于出勤目标与公平性之间）
+  cost += nightGroupCost(ctx, A, e);
+
   // 尽量避免连续工作（软）
   const comfort = input.comfortConsec;
   if (comfort > 0 && w.avoidConsecutive > 0) {
@@ -126,6 +130,49 @@ export function empCost(ctx: CostCtx, A: AssignMat, e: number): number {
     if (run > comfort) cost += wC * 2 * (run - comfort) * (run - comfort);
   }
 
+  return cost;
+}
+
+/**
+ * 夜班排布策略软成本（v1.1.0）：
+ * - spread（均衡分散）：不加成本，由班次公平项驱动（保持原有逻辑）
+ * - consecutive（尽量连续）：惩罚孤立的单日夜班段
+ * - targeted（指定连续天数）：在 consecutive 基础上，惩罚连续段长度偏离目标天数
+ * 仅当员工夜班总数 >= 2 时才计孤立惩罚（只上 1 次夜班属正常安排，不应惩罚）。
+ */
+export function nightGroupCost(ctx: CostCtx, A: AssignMat, e: number): number {
+  const { input } = ctx;
+  if (input.nightMode === 'spread') return 0;
+  const S = input.shifts.length;
+  let hasNight = false;
+  for (let s = 0; s < S; s++) if (input.night[s]) { hasNight = true; break; }
+  if (!hasNight) return 0;
+
+  const D = input.days;
+  let total = 0;
+  for (let s = 0; s < S; s++) if (input.night[s]) total += ctx.shiftCnt[e][s];
+  if (total < 2) return 0;
+
+  const wN = Math.max(0.5, input.weights.fairnessShift) / 3;
+  let cost = 0;
+  let run = 0;
+  const flush = (len: number) => {
+    if (len === 1) {
+      cost += 16 * wN; // 孤立夜班
+    } else if (input.nightMode === 'targeted') {
+      const dev = Math.abs(len - input.nightTarget);
+      if (dev > 0) cost += 5 * wN * dev; // 段长偏离目标
+    }
+  };
+  for (let d = 0; d < D; d++) {
+    const v = A[e][d];
+    if (isWorked(v) && input.night[v as number]) run++;
+    else {
+      if (run > 0) flush(run);
+      run = 0;
+    }
+  }
+  if (run > 0) flush(run);
   return cost;
 }
 
@@ -194,13 +241,27 @@ export function empHardViol(ctx: CostCtx, A: AssignMat, e: number): number {
   return viol;
 }
 
-/** 某天某班次的人力需求成本（缺口重罚，超员轻罚） */
+/** 某天某班次的人力需求成本（按需求模式分层：缺口/超上限重罚，fixed 超员轻罚） */
 export function demandSlotCost(ctx: CostCtx, d: number, s: number): number {
+  const mode = ctx.input.demandMode[s];
   const req = ctx.input.demand[d][s];
   const f = ctx.filled[d][s];
-  if (f < req) return 1000 * (req - f);
-  if (f > req) return 2 * (f - req);
-  return 0;
+  switch (mode) {
+    case 'auto':
+      return 0; // 不设置人力需求：不产生任何需求成本
+    case 'min':
+      return f < req ? 1000 * (req - f) : 0; // 满足最低人数即可，超出不罚
+    case 'range': {
+      const max = Math.max(ctx.input.maxDemand[d]?.[s] ?? req, req);
+      if (f < req) return 1000 * (req - f);
+      if (f > max) return 1000 * (f - max); // 超出上限：硬性
+      return 0;
+    }
+    default: // fixed
+      if (f < req) return 1000 * (req - f);
+      if (f > req) return 2 * (f - req);
+      return 0;
+  }
 }
 
 export function totalDemandCost(ctx: CostCtx): number {
