@@ -4,6 +4,8 @@
 
 当前版本：**v1.1.0**
 
+在线访问（GitHub Pages，由独立的 `gh-pages` 分支发布）：https://ahhallucination.github.io/schedule-app/
+
 ## 快速开始
 
 环境要求：Node.js 18 及以上。
@@ -82,9 +84,4 @@ git tag -a v1.2.0 -m "v1.2.0 版本说明"
 
 - 原 `MVP/`、`v1.0.0/`、`v1.1.0/` 文件夹已删除，其源码内容完整保留在对应标签中，各自文件夹里的 `需求.txt`（三份内容一致）合并为 `docs/需求.txt`。
 - 迁移前的手动版本已备份到：`~/Desktop/自动排班系统-手动版本备份-20261222.zip`，确认 Git 历史无误后可自行删除。
-- 本仓库的提交身份暂设为 `zousonglin <zousonglin@localhost>`（仅对本仓库生效），可执行以下命令改为自己的信息：
-
-```bash
-git config user.name "你的名字"
-git config user.email "你的邮箱"
-```
+- 本仓库已关联远程 `origin`：https://github.com/Ahhallucination/schedule-app；提交身份已设为 GitHub 账号 `Ahhallucination` 的 noreply 邮箱，提交可正确归属到该账号。
