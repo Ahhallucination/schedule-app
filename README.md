@@ -16,7 +16,7 @@ npm run build:single   # 生成单文件离线版 排班管家.html（双击即�
 node --import tsx scripts/test-v110.ts   # 运行 v1.1.0 排班引擎测试脚本
 ```
 
-`node_modules/`、`dist/`、`dist-single/`、`排班管家.html` 属于依赖或构建产物，已写入 `.gitignore`，不纳入 Git 版本管理；需要单文件版时执行 `npm run build:single` 重新生成即可。
+`node_modules/`、`dist/`、`dist-single/`、`排班管家.html` 属于依赖或构建产物，已写入 `.gitignore`，不纳入 Git 版本管理；需要单文件版时执行 `npm run build:single` 重新生成即可。`.gitattributes` 统一文本文件为 LF 换行、图片按二进制处理，避免不同系统间产生无意义改动。
 
 ## 目录结构
 
