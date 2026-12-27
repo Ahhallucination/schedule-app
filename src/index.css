@@ -42,6 +42,21 @@ body {
 .sched-grid tbody tr:hover .sticky-col {
   background: #f8fafc;
 }
+.sched-grid .sticky-right {
+  position: sticky;
+  right: 0;
+  z-index: 10;
+  background: #ffffff;
+  box-shadow: -1px 0 0 rgb(241 245 249);
+}
+.sched-grid thead .sticky-right {
+  z-index: 30;
+  background: #f8fafc;
+}
+.sched-grid tfoot .sticky-right,
+.sched-grid tfoot .sticky-col {
+  background: #f8fafc;
+}
 
 /* 滚动条 */
 ::-webkit-scrollbar { width: 10px; height: 10px; }

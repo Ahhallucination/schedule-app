@@ -59,7 +59,7 @@ export default function ShiftsPage() {
   const delTarget = project.shifts.find((s) => s.id === delId);
 
   return (
-    <div className="p-6 max-w-5xl mx-auto">
+    <div className="p-6 max-w-6xl mx-auto min-w-0">
       <PageHeader
         title="班次管理"
         desc="班次完全自定义：名称、时间、跨天、连续安排限制、公平权重"
@@ -78,50 +78,52 @@ export default function ShiftsPage() {
             const color = SHIFT_PALETTE[s.color % SHIFT_PALETTE.length];
             const dur = shiftDurationMinutes(s.startTime, s.endTime);
             return (
-              <Card key={s.id} className="px-5 py-4 flex items-center gap-4">
-                <div className={`w-2.5 h-10 rounded-full ${color.dot}`} />
-                <div className="w-44 min-w-0">
-                  <div className="font-semibold text-slate-800 truncate">{s.name}</div>
-                  <div className="text-xs text-slate-400">显示为「{s.shortLabel}」</div>
-                </div>
-                <div className="w-52">
-                  <div className="text-sm text-slate-600 font-mono">{fmtMinutes(parseHM(s.startTime))} - {fmtMinutes(parseHM(s.endTime))}</div>
-                  <div className="text-xs text-slate-400">
-                    {Math.floor(dur / 60)}小时{dur % 60 ? `${dur % 60}分` : ''}
-                    {s.crossDay && <Badge tone="indigo"> 跨天</Badge>}
+              <Card key={s.id} className="px-4 py-3.5">
+                <div className="flex items-center gap-3 min-w-0 flex-wrap">
+                  <div className={`w-2.5 h-10 rounded-full shrink-0 ${color.dot}`} />
+                  <div className="w-28 sm:w-32 min-w-0 shrink-0">
+                    <div className="font-semibold text-slate-800 truncate">{s.name}</div>
+                    <div className="text-xs text-slate-400 truncate">显示为「{s.shortLabel}」</div>
+                  </div>
+                  <div className="w-32 sm:w-36 shrink-0">
+                    <div className="text-sm text-slate-600 font-mono whitespace-nowrap">{fmtMinutes(parseHM(s.startTime))} - {fmtMinutes(parseHM(s.endTime))}</div>
+                    <div className="text-xs text-slate-400 whitespace-nowrap">
+                      {Math.floor(dur / 60)}小时{dur % 60 ? `${dur % 60}分` : ''}
+                      {s.crossDay && <Badge tone="indigo"> 跨天</Badge>}
+                    </div>
+                  </div>
+                  <div className="w-24 sm:w-28 shrink-0">
+                    <div className="flex items-center gap-1.5">
+                      <Badge tone={s.demandMode === 'auto' ? 'slate' : 'indigo'}>{DEMAND_MODE_INFO[s.demandMode]?.short ?? '固定'}</Badge>
+                      {s.isNight && <Badge tone="rose">夜班</Badge>}
+                    </div>
+                    <div className="text-xs text-slate-400 mt-1 truncate">
+                      {s.demandMode === 'fixed' && `固定 ${s.defaultCount} 人/天`}
+                      {s.demandMode === 'min' && `至少 ${s.defaultCount} 人/天`}
+                      {s.demandMode === 'range' && `${s.defaultCount}~${s.defaultMaxCount} 人/天`}
+                      {s.demandMode === 'auto' && '按员工目标自动排班'}
+                    </div>
+                  </div>
+                  <div className="w-24 sm:w-28 shrink-0">
+                    <div className="text-sm text-slate-600 truncate">
+                      {s.allowConsecutive
+                        ? s.maxConsecutiveDays > 0 ? `最多连续 ${s.maxConsecutiveDays} 天` : '允许连续'
+                        : '不允许连续两天'}
+                    </div>
+                    <div className="text-xs text-slate-400">连续安排</div>
+                  </div>
+                  <div className="w-14 shrink-0">
+                    <div className="text-sm text-slate-600">{['低', '中', '高'][s.fairnessWeight - 1]}</div>
+                    <div className="text-xs text-slate-400">公平权重</div>
+                  </div>
+                  <div className="ml-auto flex items-center gap-1 shrink-0">
+                    <Btn size="sm" variant="ghost" onClick={() => move(i, -1)} disabled={i === 0} title="上移">↑</Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => move(i, 1)} disabled={i === project.shifts.length - 1} title="下移">↓</Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => { setIsNew(false); setEditShift(structuredClone(s)); }}>编辑</Btn>
+                    <Btn size="sm" variant="dangerSoft" onClick={() => setDelId(s.id)}>删除</Btn>
                   </div>
                 </div>
-                <div className="w-32">
-                  <div className="flex items-center gap-1.5">
-                    <Badge tone={s.demandMode === 'auto' ? 'slate' : 'indigo'}>{DEMAND_MODE_INFO[s.demandMode]?.short ?? '固定'}</Badge>
-                    {s.isNight && <Badge tone="rose">夜班</Badge>}
-                  </div>
-                  <div className="text-xs text-slate-400 mt-1">
-                    {s.demandMode === 'fixed' && `固定 ${s.defaultCount} 人/天`}
-                    {s.demandMode === 'min' && `至少 ${s.defaultCount} 人/天`}
-                    {s.demandMode === 'range' && `${s.defaultCount}~${s.defaultMaxCount} 人/天`}
-                    {s.demandMode === 'auto' && '按员工目标自动排班'}
-                  </div>
-                </div>
-                <div className="w-44">
-                  <div className="text-sm text-slate-600">
-                    {s.allowConsecutive
-                      ? s.maxConsecutiveDays > 0 ? `最多连续 ${s.maxConsecutiveDays} 天` : '允许连续'
-                      : '不允许连续两天'}
-                  </div>
-                  <div className="text-xs text-slate-400">连续安排</div>
-                </div>
-                <div className="w-24">
-                  <div className="text-sm text-slate-600">{['低', '中', '高'][s.fairnessWeight - 1]}</div>
-                  <div className="text-xs text-slate-400">公平权重</div>
-                </div>
-                <div className="flex-1 text-xs text-slate-400 truncate">{s.note}</div>
-                <div className="flex items-center gap-1">
-                  <Btn size="sm" variant="ghost" onClick={() => move(i, -1)} disabled={i === 0} title="上移">↑</Btn>
-                  <Btn size="sm" variant="ghost" onClick={() => move(i, 1)} disabled={i === project.shifts.length - 1} title="下移">↓</Btn>
-                  <Btn size="sm" variant="ghost" onClick={() => { setIsNew(false); setEditShift(structuredClone(s)); }}>编辑</Btn>
-                  <Btn size="sm" variant="dangerSoft" onClick={() => setDelId(s.id)}>删除</Btn>
-                </div>
+                {s.note && <div className="text-xs text-slate-400 mt-1.5 pl-4 truncate">{s.note}</div>}
               </Card>
             );
           })}

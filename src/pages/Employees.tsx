@@ -28,6 +28,7 @@ export default function EmployeesPage() {
   const [delConfirm, setDelConfirm] = useState(false);
   const [batchTargetOpen, setBatchTargetOpen] = useState(false);
   const [batchTarget, setBatchTarget] = useState<number | null>(null);
+  const [batchScope, setBatchScope] = useState<'selected' | 'all'>('selected');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => {
@@ -117,6 +118,7 @@ export default function EmployeesPage() {
           </Sel>
           <Btn onClick={() => { setPasteText(''); setPasteOpen(true); }}>粘贴导入</Btn>
           <Btn onClick={() => fileRef.current?.click()}>Excel / CSV 导入</Btn>
+          <Btn onClick={() => { setBatchTarget(null); setBatchScope('all'); setBatchTargetOpen(true); }} title="无需勾选，直接为所有员工设置目标出勤天数">全员目标出勤</Btn>
           <Btn variant="primary" onClick={() => setEditEmp(emptyEmployee())}>+ 添加员工</Btn>
           <input
             ref={fileRef}
@@ -155,7 +157,7 @@ export default function EmployeesPage() {
             setSelected(new Set());
             toast('已批量停用', 'success');
           }}>批量停用</Btn>
-          <Btn size="sm" onClick={() => setBatchTargetOpen(true)}>设置目标出勤</Btn>
+          <Btn size="sm" onClick={() => { setBatchTarget(null); setBatchScope('selected'); setBatchTargetOpen(true); }}>设置目标出勤</Btn>
           <Btn size="sm" variant="dangerSoft" onClick={() => setDelConfirm(true)}>批量删除</Btn>
           <Btn size="sm" variant="ghost" onClick={() => setSelected(new Set())}>取消选择</Btn>
         </Card>
@@ -408,16 +410,29 @@ export default function EmployeesPage() {
       />
 
       {/* 批量设置目标出勤 */}
-      <Modal open={batchTargetOpen} onClose={() => setBatchTargetOpen(false)} title="批量设置目标出勤天数" width="max-w-sm" footer={
+      <Modal open={batchTargetOpen} onClose={() => setBatchTargetOpen(false)} title={batchScope === 'all' ? '设置全员目标出勤天数' : '批量设置目标出勤天数'} width="max-w-sm" footer={
         <>
           <Btn onClick={() => setBatchTargetOpen(false)}>取消</Btn>
           <Btn variant="primary" onClick={() => {
-            mutate((p) => { for (const e of p.employees) if (selected.has(e.id)) e.targetWorkDays = batchTarget; });
+            let count = 0;
+            mutate((p) => {
+              for (const e of p.employees) {
+                if (batchScope === 'all' || selected.has(e.id)) {
+                  e.targetWorkDays = batchTarget;
+                  count++;
+                }
+              }
+            });
             setBatchTargetOpen(false);
-            toast('已批量设置目标出勤', 'success');
+            toast(batchScope === 'all' ? `已为全部 ${count} 名员工设置目标出勤` : `已为选中的 ${count} 名员工设置目标出勤`, 'success');
           }}>应用</Btn>
         </>
       }>
+        <div className="text-xs text-slate-400 mb-3">
+          {batchScope === 'all'
+            ? `将应用到全部 ${project.employees.length} 名员工（无需勾选）`
+            : `将应用到已选中的 ${selected.size} 名员工`}
+        </div>
         <Field label="本月目标出勤天数（留空=清除目标）">
           <NumInput value={batchTarget} min={0} max={31} onChange={setBatchTarget} />
         </Field>

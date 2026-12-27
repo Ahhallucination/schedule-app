@@ -11,7 +11,7 @@ import { exportProjectExcel } from '../excel';
 
 interface CellPos { empId: string; day: number }
 
-export default function SchedulePage({ solveTrigger }: { solveTrigger: number }) {
+export default function SchedulePage({ solveRequest, onSolveRequestHandled }: { solveRequest: boolean; onSolveRequestHandled: () => void }) {
   const { active, mutate, updatePrefs, db } = useStore();
   const { toast } = useToast();
   const project = active!;
@@ -26,7 +26,6 @@ export default function SchedulePage({ solveTrigger }: { solveTrigger: number })
   const [activeCell, setActiveCell] = useState<CellPos | null>(null);
   const [searchQ, setSearchQ] = useState('');
   const [viewOptsOpen, setViewOptsOpen] = useState(false);
-  const lastTrigger = useRef(0);
 
   const employees = project.employees;
   const emps = useMemo(() => {
@@ -127,14 +126,13 @@ export default function SchedulePage({ solveTrigger }: { solveTrigger: number })
     }
   };
 
-  // 顶栏“自动排班”触发
+  // 顶栏“自动排班”触发：只响应新的求解请求，切换页面返回时不重复计算
   useEffect(() => {
-    if (solveTrigger > lastTrigger.current) {
-      lastTrigger.current = solveTrigger;
-      runSolve('full');
-    }
+    if (!solveRequest) return;
+    onSolveRequestHandled();
+    runSolve('full');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [solveTrigger]);
+  }, [solveRequest]);
 
   // 手工修改
   const setCell = (empId: string, day: number, shiftId: string | null) => {
@@ -519,6 +517,45 @@ function ScheduleGrid({
   const days = daysInMonth(project.year, project.month);
   const shiftById = new Map(project.shifts.map((s) => [s.id, s]));
   const schedule = project.schedule!;
+  const shiftIds = project.shifts.map((s) => s.id);
+
+  // 每名员工当月各班次天数 + 休息天数
+  const empSummary = new Map<string, { counts: Record<string, number>; rest: number }>();
+  for (const e of project.employees) {
+    const counts: Record<string, number> = {};
+    for (const id of shiftIds) counts[id] = 0;
+    let rest = 0;
+    for (let d = 0; d < days; d++) {
+      const v = schedule[e.id]?.[d] ?? null;
+      if (v === null || !(v in counts)) rest++;
+      else counts[v]++;
+    }
+    empSummary.set(e.id, { counts, rest });
+  }
+
+  // 每天各时段出勤人数（按在岗员工统计）与休息人数
+  const activeEmployees = project.employees.filter((e) => e.active);
+  const daySummary = Array.from({ length: days }, (_, d) => {
+    const counts: Record<string, number> = {};
+    for (const id of shiftIds) counts[id] = 0;
+    let rest = 0;
+    for (const e of activeEmployees) {
+      const v = schedule[e.id]?.[d] ?? null;
+      if (v === null || !(v in counts)) rest++;
+      else counts[v]++;
+    }
+    return { counts, rest };
+  });
+
+  const totalByShift: Record<string, number> = {};
+  for (const id of shiftIds) totalByShift[id] = daySummary.reduce((a, x) => a + x.counts[id], 0);
+  const totalRest = daySummary.reduce((a, x) => a + x.rest, 0);
+
+  const badgeTone = (shiftId: string) => {
+    const sh = shiftById.get(shiftId);
+    if (!sh) return REST_COLOR;
+    return SHIFT_PALETTE[sh.color % SHIFT_PALETTE.length];
+  };
 
   return (
     <table className="sched-grid text-xs min-w-full">
@@ -536,53 +573,115 @@ function ScheduleGrid({
               </th>
             );
           })}
+          <th className="sticky-right px-2 py-2 text-center text-slate-500 font-medium min-w-[150px] whitespace-nowrap bg-slate-50">
+            出勤情况
+          </th>
         </tr>
       </thead>
       <tbody>
-        {emps.map((e) => (
-          <tr key={e.id}>
-            <td className="sticky-col px-3 py-1 whitespace-nowrap">
-              <div className="font-medium text-slate-700 text-[13px] leading-tight">{e.name}</div>
-              {showCode && e.employeeCode && (
-                <div className="text-[10px] text-slate-400 leading-tight">{e.employeeCode}</div>
-              )}
-            </td>
-            {Array.from({ length: days }, (_, d) => {
-              const v = schedule[e.id]?.[d] ?? null;
-              const locked = project.locks[e.id]?.[d];
-              const cellViol = violByCell.get(`${e.id}:${d}`);
-              const hasHard = cellViol?.some((x) => x.hard);
-              const we = isWeekend(project.year, project.month, d + 1);
-              const isActive = activeCell?.empId === e.id && activeCell?.day === d;
-              const isShiftTab = tab !== 'all';
-              const match = !isShiftTab || v === tab;
-              return (
-                <td key={d} className="p-0.5 text-center">
-                  <button
-                    data-cell={`${e.id}:${d}`}
-                    onClick={(ev) => {
-                      const r = (ev.target as HTMLElement).getBoundingClientRect();
-                      onCellClick(e.id, d, r.left + r.width / 2, r.bottom + 4);
-                    }}
-                    onFocus={() => onCellFocus(e.id, d)}
-                    title={cellViol?.map((x) => x.message).join('\n')}
-                    className={`w-9 h-8 rounded-md text-[11px] font-medium relative transition-shadow ${
-                      match ? cellClass(v, shiftById.get(v ?? '') ?? null) : 'bg-slate-50 text-slate-300'
-                    } ${we ? 'ring-inset' : ''} ${hasHard ? 'ring-2 ring-rose-400' : cellViol ? 'ring-2 ring-amber-300' : ''} ${
-                      isActive ? 'outline outline-2 outline-indigo-500' : ''
-                    }`}
+        {emps.map((e) => {
+          const summ = empSummary.get(e.id) ?? { counts: {}, rest: 0 };
+          return (
+            <tr key={e.id}>
+              <td className="sticky-col px-3 py-1 whitespace-nowrap">
+                <div className="font-medium text-slate-700 text-[13px] leading-tight">{e.name}</div>
+                {showCode && e.employeeCode && (
+                  <div className="text-[10px] text-slate-400 leading-tight">{e.employeeCode}</div>
+                )}
+              </td>
+              {Array.from({ length: days }, (_, d) => {
+                const v = schedule[e.id]?.[d] ?? null;
+                const locked = project.locks[e.id]?.[d];
+                const cellViol = violByCell.get(`${e.id}:${d}`);
+                const hasHard = cellViol?.some((x) => x.hard);
+                const we = isWeekend(project.year, project.month, d + 1);
+                const isActive = activeCell?.empId === e.id && activeCell?.day === d;
+                const isShiftTab = tab !== 'all';
+                const match = !isShiftTab || v === tab;
+                return (
+                  <td key={d} className="p-0.5 text-center">
+                    <button
+                      data-cell={`${e.id}:${d}`}
+                      onClick={(ev) => {
+                        const r = (ev.target as HTMLElement).getBoundingClientRect();
+                        onCellClick(e.id, d, r.left + r.width / 2, r.bottom + 4);
+                      }}
+                      onFocus={() => onCellFocus(e.id, d)}
+                      title={cellViol?.map((x) => x.message).join('\n')}
+                      className={`w-9 h-8 rounded-md text-[11px] font-medium relative transition-shadow ${
+                        match ? cellClass(v, shiftById.get(v ?? '') ?? null) : 'bg-slate-50 text-slate-300'
+                      } ${we ? 'ring-inset' : ''} ${hasHard ? 'ring-2 ring-rose-400' : cellViol ? 'ring-2 ring-amber-300' : ''} ${
+                        isActive ? 'outline outline-2 outline-indigo-500' : ''
+                      }`}
+                    >
+                      {match ? cellLabel(v, shiftById.get(v ?? '') ?? null) : '·'}
+                      {locked && (
+                        <span className="absolute -top-1 -right-1 text-[8px] text-slate-500">📌</span>
+                      )}
+                    </button>
+                  </td>
+                );
+              })}
+              <td className="sticky-right px-2 py-1">
+                <div className="flex items-center gap-1 flex-wrap max-w-[260px]">
+                  {project.shifts.map((sh) => {
+                    const c = SHIFT_PALETTE[sh.color % SHIFT_PALETTE.length];
+                    return (
+                      <span
+                        key={sh.id}
+                        title={`${sh.name}：${summ.counts[sh.id] ?? 0} 天`}
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] leading-none whitespace-nowrap ${c.bg} ${c.text}`}
+                      >
+                        {sh.shortLabel || sh.name.slice(0, 2)} {summ.counts[sh.id] ?? 0}
+                      </span>
+                    );
+                  })}
+                  <span
+                    title={`休息：${summ.rest} 天`}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] leading-none whitespace-nowrap ${REST_COLOR.bg} ${REST_COLOR.text}`}
                   >
-                    {match ? cellLabel(v, shiftById.get(v ?? '') ?? null) : '·'}
-                    {locked && (
-                      <span className="absolute -top-1 -right-1 text-[8px] text-slate-500">📌</span>
-                    )}
-                  </button>
-                </td>
-              );
-            })}
+                    休 {summ.rest}
+                  </span>
+                </div>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+      <tfoot>
+        {project.shifts.map((sh, si) => (
+          <tr key={sh.id} className={si % 2 === 0 ? 'bg-slate-50/70' : 'bg-slate-50/40'}>
+            <td className="sticky-col px-3 py-1.5 text-slate-500 whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`inline-block w-2 h-2 rounded ${badgeTone(sh.id).dot}`} />
+                {sh.name}人数
+              </span>
+            </td>
+            {daySummary.map((dc, d) => (
+              <td key={d} className={`px-0.5 py-1.5 text-center ${dc.counts[sh.id] > 0 ? 'text-slate-600 font-medium' : 'text-slate-300'}`}>
+                {dc.counts[sh.id]}
+              </td>
+            ))}
+            <td className="sticky-right px-2 py-1.5 text-[11px] text-slate-500 whitespace-nowrap">
+              {sh.name}合计 {totalByShift[sh.id]} 人次
+            </td>
           </tr>
         ))}
-      </tbody>
+        <tr className="bg-slate-100/70">
+          <td className="sticky-col px-3 py-1.5 text-slate-500 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1.5">
+              <span className={`inline-block w-2 h-2 rounded ${REST_COLOR.dot}`} />
+              休息人数
+            </span>
+          </td>
+          {daySummary.map((dc, d) => (
+            <td key={d} className="px-0.5 py-1.5 text-center text-slate-600 font-medium">{dc.rest}</td>
+          ))}
+          <td className="sticky-right px-2 py-1.5 text-[11px] text-slate-500 whitespace-nowrap">
+            休息合计 {totalRest} 人次
+          </td>
+        </tr>
+      </tfoot>
     </table>
   );
 }

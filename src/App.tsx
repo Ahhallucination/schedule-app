@@ -32,7 +32,7 @@ const NAV: { id: PageId; label: string; icon: React.ReactNode; needProject: bool
 
 function Shell() {
   const [page, setPage] = useState<PageId>('overview');
-  const [solveTrigger, setSolveTrigger] = useState(0);
+  const [pendingSolve, setPendingSolve] = useState(false);
   const store = useStore();
   const { toast } = useToast();
   const { active, savedAt, saveError } = store;
@@ -71,7 +71,7 @@ function Shell() {
       return;
     }
     setPage('schedule');
-    setSolveTrigger((t) => t + 1);
+    setPendingSolve(true);
   }, [active]);
 
   const needProjectGuard = (id: PageId) => {
@@ -169,7 +169,7 @@ function Shell() {
           {page === 'shifts' && (needProjectGuard('shifts') ?? <ShiftsPage />)}
           {page === 'requirements' && (needProjectGuard('requirements') ?? <RequirementsPage />)}
           {page === 'rules' && (needProjectGuard('rules') ?? <RulesPage />)}
-          {page === 'schedule' && (needProjectGuard('schedule') ?? <SchedulePage solveTrigger={solveTrigger} />)}
+          {page === 'schedule' && (needProjectGuard('schedule') ?? <SchedulePage solveRequest={pendingSolve} onSolveRequestHandled={() => setPendingSolve(false)} />)}
           {page === 'stats' && (needProjectGuard('stats') ?? <StatsPage />)}
           {page === 'settings' && <SettingsPage />}
           {page === 'about' && <AboutPage />}
