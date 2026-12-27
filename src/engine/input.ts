@@ -136,20 +136,14 @@ function toEngRule(
 ): EngRule | null {
   const e = empIdx.get(r.employeeId);
   if (e === undefined) return null;
-  let start = parseISODate(r.dateStart);
-  let end = parseISODate(r.dateEnd);
-  if (!start || !end) return null;
-  // 裁剪到项目月份
-  if (start.year !== project.year || start.month !== project.month) {
-    if (end.year !== project.year || end.month !== project.month) return null;
-    start = { year: project.year, month: project.month, day: 1 };
-  }
-  if (end.year !== project.year || end.month !== project.month) {
-    end = { year: project.year, month: project.month, day: daysInMonth(project.year, project.month) };
-  }
+  if (!parseISODate(r.dateStart) || !parseISODate(r.dateEnd)) return null;
+  const first = dateISO(project.year, project.month, 1);
+  const last = dateISO(project.year, project.month, days);
+  if (r.dateStart > r.dateEnd || r.dateEnd < first || r.dateStart > last) return null;
+  const start = parseISODate(r.dateStart < first ? first : r.dateStart)!;
+  const end = parseISODate(r.dateEnd > last ? last : r.dateEnd)!;
   const d0 = clamp(start.day - 1, 0, days - 1);
   const d1 = clamp(end.day - 1, 0, days - 1);
-  if (d0 > d1) return null;
   const shift = r.shiftId !== undefined ? (shiftIdx.get(r.shiftId) ?? -1) : -1;
   return { type: r.type, emp: e, d0, d1, shift };
 }

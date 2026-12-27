@@ -23,6 +23,8 @@ export default function EmployeesPage() {
   const [filter, setFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editEmp, setEditEmp] = useState<Employee | null>(null);
+  const [skillsText, setSkillsText] = useState('');
+  const [deleteEmp, setDeleteEmp] = useState<Employee | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [filePreview, setFilePreview] = useState<{ rows: { name: string; code: string; skills: string[] }[]; errors: string[] } | null>(null);
@@ -49,6 +51,7 @@ export default function EmployeesPage() {
 
   const openEditEmp = (emp: Employee) => {
     setEditEmp(emp);
+    setSkillsText(emp.skills.join(', '));
     setEditRules(emp && project.employees.some((e) => e.id === emp.id)
       ? project.rules.filter((r) => r.employeeId === emp.id).map((r) => ({ ...r }))
       : []);
@@ -91,6 +94,10 @@ export default function EmployeesPage() {
     const nameDup = project.employees.some((e) => e.name === emp.name.trim() && e.id !== emp.id);
     if (nameDup) {
       toast(`已存在同名员工「${emp.name.trim()}」，请修改姓名`, 'error');
+      return;
+    }
+    if (emp.preferences.preferredShifts.some((id) => emp.preferences.avoidShifts.includes(id))) {
+      toast('请先处理同时喜欢和回避的班次', 'warn');
       return;
     }
     mutate((p) => {
@@ -240,15 +247,7 @@ export default function EmployeesPage() {
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       <Btn size="sm" variant="ghost" onClick={() => openEditEmp(structuredClone(e))}>编辑</Btn>
-                      <Btn size="sm" variant="dangerSoft" onClick={() => {
-                        mutate((p) => {
-                          p.employees = p.employees.filter((x) => x.id !== e.id);
-                          p.rules = p.rules.filter((r) => r.employeeId !== e.id);
-                          delete p.locks[e.id];
-                          if (p.schedule) delete p.schedule[e.id];
-                        });
-                        toast(`已删除 ${e.name}`, 'success');
-                      }}>删除</Btn>
+                      <Btn size="sm" variant="dangerSoft" onClick={() => setDeleteEmp(e)}>删除</Btn>
                     </td>
                   </tr>
                 );
@@ -257,6 +256,27 @@ export default function EmployeesPage() {
           </table>
         </Card>
       )}
+
+      <Confirm
+        open={!!deleteEmp}
+        onClose={() => setDeleteEmp(null)}
+        onConfirm={() => {
+          if (!deleteEmp) return;
+          const id = deleteEmp.id;
+          mutate((p) => {
+            p.employees = p.employees.filter((x) => x.id !== id);
+            p.rules = p.rules.filter((r) => r.employeeId !== id);
+            delete p.locks[id];
+            if (p.schedule) delete p.schedule[id];
+          });
+          setSelected((prev) => { const next = new Set(prev); next.delete(id); return next; });
+          toast(`已删除 ${deleteEmp.name}`, 'success');
+        }}
+        title="删除员工"
+        danger
+        confirmText="删除"
+        message={`确定删除「${deleteEmp?.name ?? ''}」吗？该员工的特殊要求和排班记录也会删除。`}
+      />
 
       {/* 员工编辑弹窗 */}
       <Modal open={!!editEmp} onClose={() => setEditEmp(null)} title={editEmp && project.employees.some((e) => e.id === editEmp.id) ? '编辑员工' : '添加员工'} width="max-w-2xl" footer={
@@ -277,8 +297,11 @@ export default function EmployeesPage() {
             </div>
             <Field label="岗位/技能" hint="多个用逗号分隔，如：收银,客服">
               <TextInput
-                value={editEmp.skills.join(',')}
-                onChange={(e) => setEditEmp({ ...editEmp, skills: e.target.value.split(/[,，、]/).map((s) => s.trim()).filter(Boolean) })}
+                value={skillsText}
+                onChange={(e) => {
+                  setSkillsText(e.target.value);
+                  setEditEmp({ ...editEmp, skills: e.target.value.split(/[,，、]/).map((s) => s.trim()).filter(Boolean) });
+                }}
                 placeholder="可选"
               />
             </Field>
@@ -301,17 +324,13 @@ export default function EmployeesPage() {
                 />
               </Field>
             </div>
-            <ShiftChips
-              label="喜欢的班次（尽量多安排）"
+            <ShiftPreferences
               project={project}
-              selected={editEmp.preferences.preferredShifts}
-              onChange={(ids) => setEditEmp({ ...editEmp, preferences: { ...editEmp.preferences, preferredShifts: ids } })}
-            />
-            <ShiftChips
-              label="尽量不上的班次"
-              project={project}
-              selected={editEmp.preferences.avoidShifts}
-              onChange={(ids) => setEditEmp({ ...editEmp, preferences: { ...editEmp.preferences, avoidShifts: ids } })}
+              preferred={editEmp.preferences.preferredShifts}
+              avoided={editEmp.preferences.avoidShifts}
+              onChange={(preferredShifts, avoidShifts) => setEditEmp({
+                ...editEmp, preferences: { ...editEmp.preferences, preferredShifts, avoidShifts },
+              })}
             />
             <div>
               <div className="text-xs font-medium text-slate-600 mb-1.5">休假方式偏好</div>
@@ -490,27 +509,43 @@ function prefSummary(e: Employee, project: Project): string {
   return parts.join('；') || '—';
 }
 
-function ShiftChips({ label, project, selected, onChange }: {
-  label: string; project: Project; selected: string[]; onChange: (ids: string[]) => void;
+function ShiftPreferences({ project, preferred, avoided, onChange }: {
+  project: Project; preferred: string[]; avoided: string[];
+  onChange: (preferred: string[], avoided: string[]) => void;
 }) {
+  const change = (id: string, value: 'neutral' | 'prefer' | 'avoid') => {
+    const nextPreferred = preferred.filter((x) => x !== id);
+    const nextAvoided = avoided.filter((x) => x !== id);
+    if (value === 'prefer') nextPreferred.push(id);
+    if (value === 'avoid') nextAvoided.push(id);
+    onChange(nextPreferred, nextAvoided);
+  };
   return (
-    <div>
-      <div className="text-xs font-medium text-slate-600 mb-1.5">{label}</div>
+    <div className="rounded-xl border border-slate-200 p-3.5">
+      <div className="text-sm font-medium text-slate-700">班次偏好</div>
+      <div className="text-xs text-slate-500 mt-1 mb-3">长期偏好会尽量满足。指定日期的要求请在下方设置。</div>
       {project.shifts.length === 0 ? (
-        <div className="text-xs text-slate-400">请先在「班次管理」创建班次</div>
+        <div className="text-xs text-slate-500">请先在「班次管理」创建班次</div>
       ) : (
-        <div className="flex flex-wrap gap-1.5">
-          {project.shifts.map((s) => {
-            const on = selected.includes(s.id);
+        <div className="space-y-2">
+          {project.shifts.map((shift) => {
+            const overlap = preferred.includes(shift.id) && avoided.includes(shift.id);
+            const current = overlap ? '' : preferred.includes(shift.id) ? 'prefer' : avoided.includes(shift.id) ? 'avoid' : 'neutral';
             return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => onChange(on ? selected.filter((id) => id !== s.id) : [...selected, s.id])}
-                className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-500 border-slate-200 hover:border-indigo-300'}`}
-              >
-                {s.name}
-              </button>
+              <div key={shift.id} className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-sm text-slate-700">{shift.name}</span>
+                <div className="flex items-center gap-2">
+                  {overlap && <span className="text-xs text-amber-600">原有偏好冲突，请选择</span>}
+                  <select aria-label={shift.name + '的偏好'} value={current}
+                    onChange={(e) => change(shift.id, e.target.value as 'neutral' | 'prefer' | 'avoid')}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm">
+                    {overlap && <option value="" disabled>请选择</option>}
+                    <option value="neutral">无偏好</option>
+                    <option value="prefer">喜欢</option>
+                    <option value="avoid">尽量避免</option>
+                  </select>
+                </div>
+              </div>
             );
           })}
         </div>

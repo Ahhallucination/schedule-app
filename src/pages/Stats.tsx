@@ -53,7 +53,7 @@ export default function StatsPage() {
   const totalGap = Array.from({ length: days }, (_, d) => dayGap(d)).reduce((a, b) => a + b, 0);
 
   // 公平性汇总
-  const fair = useMemo(() => {
+  const fair = (() => {
     const per = evalResult.perEmp;
     const emps = input.employees;
     const byMetric = input.shifts.map((sh, s) => {
@@ -72,7 +72,7 @@ export default function StatsPage() {
       wkSpread: Math.max(...wks) - Math.min(...wks),
       maxRun: evalResult.maxRun,
     };
-  }, [evalResult, input]);
+  })();
 
   return (
     <div className="p-6 max-w-6xl mx-auto">

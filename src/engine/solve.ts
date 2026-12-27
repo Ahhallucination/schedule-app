@@ -6,6 +6,7 @@ import { checkFeasibility } from './feasibility';
 import { constructSchedule } from './construct';
 import { improveSchedule } from './improve';
 import { evaluateSchedule } from './evaluate';
+import { betterObjective, scheduleObjective, type ScheduleObjective } from './cost';
 
 export interface SolveOptions {
   onProgress?: (pct: number, msg: string) => void;
@@ -73,27 +74,24 @@ export async function solveSchedule(input: SolveInput, opts: SolveOptions = {}):
     return finish(input, model, A, conflicts, t0, imp.iterations, prog);
   }
 
-  let best: { A: (number | null)[][]; hard: number; score: import('./types').Score } | null = null;
+  let best: { A: (number | null)[][]; objective: ScheduleObjective } | null = null;
   let iterations = 0;
   const orders: import('./construct').ConstructOrder[] = ['scarcity', 'lateFirst'];
   for (let oi = 0; oi < orders.length; oi++) {
     const remaining = budget - (Date.now() - t0b);
-    if (remaining < 500 && oi > 0) break;
+    if (remaining < 200 && oi > 0) break;
     const built = constructSchedule(input, model, orders[oi]);
-    const share = oi === 0 ? Math.max(1500, remaining * 0.6) : Math.max(1000, remaining);
+    const share = oi === 0 ? Math.max(200, remaining * 0.65) : Math.max(200, remaining);
     const imp = await improveSchedule(input, model, built.A, {
       onProgress: opts.onProgress, isCancelled: cancelled,
       timeBudgetMs: share, progressFrom: 50, progressTo: 95,
     });
     iterations += imp.iterations;
     if (imp.cancelled) return aborted(t0);
-    const ev = evaluateSchedule(input, model, built.A);
-    const hard = ev.violations.filter((v) => v.hard).length;
-    if (!best || hard < best.hard || (hard === best.hard && ev.score.total > best.score.total)) {
-      best = { A: built.A, hard, score: ev.score };
+    const objective = scheduleObjective(imp.ctx, built.A);
+    if (!best || betterObjective(objective, best.objective)) {
+      best = { A: built.A, objective };
     }
-    // 首轮若无硬违反且无冲突，无需第二起点
-    if (best.hard === 0 && conflicts.length === 0) break;
   }
 
   return finish(input, model, best!.A, conflicts, t0, iterations, prog);

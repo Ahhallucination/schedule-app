@@ -41,7 +41,7 @@ export const REST_COLOR: ShiftColor = {
 export type DemandMode = 'fixed' | 'min' | 'range' | 'auto';
 
 export const DEMAND_MODE_INFO: Record<DemandMode, { label: string; short: string; desc: string }> = {
-  fixed:  { label: '固定人数', short: '固定',   desc: '每个班次按指定人数安排，算法尽量精确满足指定人数；无法满足时明确报告缺口' },
+  fixed:  { label: '固定人数', short: '固定',   desc: '每个班次按指定人数安排；不足或超员时报告冲突' },
   min:    { label: '不少于指定人数', short: '至少',  desc: '达到最低人数即可；其余人员根据公平性、员工目标出勤天数等规则安排，不强制凑到某个固定数字' },
   range:  { label: '人数范围', short: '范围',   desc: '人数必须控制在最少~最多之间；不足最低人数报告缺口，超过上限则不再向该班次安排人员' },
   auto:   { label: '不设置人力需求', short: '自动',   desc: '不设最低/固定/最高人数，算法根据员工目标出勤天数、可用性、连续限制等自动生成合理排班' },

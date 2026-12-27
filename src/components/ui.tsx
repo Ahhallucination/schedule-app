@@ -112,6 +112,8 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
   return (
     <button
       type="button"
+      role="switch"
+      aria-checked={checked}
       onClick={() => onChange(!checked)}
       className="inline-flex items-center gap-2 select-none"
     >
@@ -193,7 +195,7 @@ export function Modal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={`bg-white rounded-2xl shadow-2xl w-full ${width} mx-4 max-h-[80vh] flex flex-col`}>
+      <div role="dialog" aria-modal="true" aria-label={title} className={`bg-white rounded-2xl shadow-2xl w-full ${width} mx-4 max-h-[80vh] flex flex-col`}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
           <div className="font-semibold text-slate-800">{title}</div>
           <button onClick={onClose} className="w-7 h-7 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600 flex items-center justify-center" title="关闭 (Esc)">
@@ -300,12 +302,12 @@ export function Card({ children, className = '' }: { children: React.ReactNode; 
 
 export function PageHeader({ title, desc, actions }: { title: string; desc?: string; actions?: React.ReactNode }) {
   return (
-    <div className="flex items-start justify-between mb-5">
+    <div className="flex items-start justify-between gap-3 flex-wrap mb-5">
       <div>
         <h1 className="text-xl font-bold text-slate-800">{title}</h1>
         {desc && <div className="text-sm text-slate-400 mt-1">{desc}</div>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex items-center gap-2 flex-wrap">{actions}</div>}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 // 成本函数：软约束成本 + 硬约束违反计数（构造与局部搜索共用）
 // v1.2.0 目标分层（严格字典序）：
 //   1. 显式规则硬违反（指定休息/上班/班次/禁班、硬性出勤目标）
-//   2. 综合硬违反（人力缺口/超上限/连续工作/班次连续/休息间隔）
+//   2. 综合硬违反（人力缺口/固定人数超员/超上限/连续工作/班次连续/休息间隔）
 //   3. 软成本（固定人数超员、出勤目标偏差、每日/每班次分布均衡、夜班策略、公平性、员工偏好）
 import type { Model } from './model';
 import type { SolveInput } from './types';
@@ -14,13 +14,13 @@ export type Cell = number | null;
 export type AssignMat = Cell[][];
 
 /** 每日总人数均衡权重（按超出最低需求的“额外人力”计算方差） */
-export const DAY_TOTAL_W = 10;
+export const DAY_TOTAL_W = 40;
 /** 每个班次逐日人数均衡权重 */
-export const DAY_SHIFT_W = 8;
+export const DAY_SHIFT_W = 25;
 /** 连续工作日切换不同班次的软惩罚（鼓励连续同班次，休息日后再倒班） */
 export const TRANSITION_W = 14;
 /** 夜班人均总量均衡权重（只均衡员工之间的夜班次数，不惩罚夜班总量本身） */
-export const NIGHT_BALANCE_W = 20;
+export const NIGHT_BALANCE_W = 600;
 
 export interface CostCtx {
   input: SolveInput;
@@ -53,6 +53,8 @@ export interface CostCtx {
   /** 全员夜班总人次 / 各员工夜班次数的平方和（用于夜班总量公平，不偏向少排夜班） */
   nightEmpTotal: number;
   nightEmpSq: number;
+  /** 每位员工所有夜班合计，支持多个夜班班种 */
+  nightCounts: number[];
   /** 是否有明确的夜班人力需求（非 auto 模式）；仅此时强约束夜班人均总量 */
   nightDemandExplicit: boolean;
 }
@@ -64,7 +66,7 @@ function slotHard(input: SolveInput, d: number, s: number, f: number): number {
   const req = input.demand[d][s];
   let bad = 0;
   if (f < req) bad += req - f;
-  if (mode === 'fixed') bad += 0;
+  if (mode === 'fixed' && f > req) bad += f - req;
   if (mode === 'range') {
     const max = Math.max(input.maxDemand[d]?.[s] ?? req, req);
     if (f > max) bad += f - max;
@@ -73,10 +75,9 @@ function slotHard(input: SolveInput, d: number, s: number, f: number): number {
 }
 
 /** 某天某班次的人数软成本（仅固定人数模式的超员：固定人数语义必须严格，超员重罚） */
-function slotSoft(input: SolveInput, d: number, s: number, f: number): number {
-  if (input.demandMode[s] !== 'fixed') return 0;
-  const req = input.demand[d][s];
-  return f > req ? 40 * (f - req) : 0;
+function slotSoft(_input: SolveInput, _d: number, _s: number, _f: number): number {
+  // 固定人数的超员已计入硬约束，不能为满足出勤目标而静默超员。
+  return 0;
 }
 
 export function makeCostCtx(input: SolveInput, model: Model): CostCtx {
@@ -124,7 +125,7 @@ export function makeCostCtx(input: SolveInput, model: Model): CostCtx {
     baseMin,
     extraSumShift, extraSqShift, extraDayTotal, extraSqDay, extraAssignedTotal,
     demandHard, demandSoft,
-    nightEmpTotal: 0, nightEmpSq: 0,
+    nightEmpTotal: 0, nightEmpSq: 0, nightCounts: Array(E).fill(0),
     nightDemandExplicit: input.shifts.some((_, s) => input.night[s] && input.demandMode[s] !== 'auto'),
   };
 }
@@ -167,8 +168,8 @@ export function applyChange(ctx: CostCtx, e: number, d: number, prev: Cell, next
     adjustSlot(ctx, d, s, -1);
     ctx.wd[e]--;
     if (ctx.input.night[s]) {
-      const oldC = ctx.shiftCnt[e][s];
-      const newC = oldC - 1;
+      const oldC = ctx.nightCounts[e];
+      const newC = --ctx.nightCounts[e];
       ctx.nightEmpTotal--;
       ctx.nightEmpSq += newC * newC - oldC * oldC;
     }
@@ -180,8 +181,8 @@ export function applyChange(ctx: CostCtx, e: number, d: number, prev: Cell, next
     adjustSlot(ctx, d, s, 1);
     ctx.wd[e]++;
     if (ctx.input.night[s]) {
-      const oldC = ctx.shiftCnt[e][s];
-      const newC = oldC + 1;
+      const oldC = ctx.nightCounts[e];
+      const newC = ++ctx.nightCounts[e];
       ctx.nightEmpTotal++;
       ctx.nightEmpSq += newC * newC - oldC * oldC;
     }
@@ -218,6 +219,20 @@ export function dayBalanceCost(ctx: CostCtx): number {
     }
   }
   return cost;
+}
+
+/** 固定夜班需求下的个人夜班次数差异，优先减少可避免的集中。 */
+export function nightImbalance(ctx: CostCtx): number {
+  const n = ctx.input.employees.length;
+  if (!ctx.nightDemandExplicit || n < 2) return 0;
+  return Math.max(0, ctx.nightEmpSq - ctx.nightEmpTotal * ctx.nightEmpTotal / n);
+}
+
+/** 软性出勤目标偏差，优先于一般均衡与偏好。 */
+export function targetDeviation(ctx: CostCtx, e: number): number {
+  const emp = ctx.input.employees[e];
+  if (emp.targetHard || emp.targetWorkDays == null) return 0;
+  return Math.max(0, Math.abs(ctx.wd[e] - emp.targetWorkDays) - emp.targetTolerance);
 }
 
 /** 员工出勤目标偏差（软性目标；硬性目标的越界计入 empHardParts.explicit） */
@@ -393,8 +408,8 @@ export function nightGroupCost(ctx: CostCtx, A: AssignMat, e: number): number {
     if (runs.length > 1) cost += (runs.length - 1) * 12 * wN;
   } else {
     // 尽量连续：孤立夜班重罚 + 每多一个夜班段（被休息/其他班次拆开）重罚
-    for (const len of runs) if (len === 1) cost += 16 * wN;
-    if (runs.length > 1) cost += (runs.length - 1) * 22 * wN;
+    for (const len of runs) if (len === 1) cost += 24 * wN;
+    if (runs.length > 1) cost += (runs.length - 1) * 55 * wN;
   }
   return cost;
 }
@@ -438,7 +453,6 @@ export function empHardParts(ctx: CostCtx, A: AssignMat, e: number): HardParts {
   let sRun = 0;
   let sRunShift = -1;
   const checkRun = (len: number, shift: number) => {
-    if (len > input.maxConsec) derived += len - input.maxConsec;
     const eff = input.shifts[shift]?.effMaxConsec ?? Infinity;
     if (Number.isFinite(eff) && len > eff) derived += len - eff;
   };
@@ -517,4 +531,26 @@ export function totalCost(ctx: CostCtx, A: AssignMat): number {
     c += empCost(ctx, A, e) + 1000 * empHardViol(ctx, A, e);
   }
   return c;
+}
+
+/** 与局部搜索一致的字典序目标，用于比较不同构造起点。 */
+export interface ScheduleObjective { ex: number; hard: number; dsoft: number; target: number; night: number; soft: number }
+export function scheduleObjective(ctx: CostCtx, A: AssignMat): ScheduleObjective {
+  let ex = 0, derived = 0, target = 0, soft = dayBalanceCost(ctx);
+  for (let e = 0; e < ctx.input.employees.length; e++) {
+    const hp = empHardParts(ctx, A, e);
+    ex += hp.explicit;
+    derived += hp.derived;
+    soft += empCost(ctx, A, e);
+    target += targetDeviation(ctx, e);
+  }
+  return { ex, hard: 3 * ctx.demandHard + derived, dsoft: ctx.demandSoft, target, night: nightImbalance(ctx), soft };
+}
+export function betterObjective(a: ScheduleObjective, b: ScheduleObjective): boolean {
+  if (a.ex !== b.ex) return a.ex < b.ex;
+  if (a.hard !== b.hard) return a.hard < b.hard;
+  if (a.dsoft !== b.dsoft) return a.dsoft < b.dsoft;
+  if (a.target !== b.target) return a.target < b.target;
+  if (Math.abs(a.night - b.night) > 1e-7) return a.night < b.night;
+  return a.soft < b.soft - 1e-7;
 }

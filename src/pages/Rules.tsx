@@ -1,9 +1,9 @@
 import React from 'react';
 import { useStore } from '../store';
-import { Btn, Card, NumInput, Segmented, PageHeader } from '../components/ui';
+import { Card, NumInput, Segmented, PageHeader } from '../components/ui';
 import { NIGHT_MODE_INFO, type NightMode } from '../types';
 
-export default function RulesPage({ onGoEmployees }: { onGoEmployees?: () => void }) {
+export default function RulesPage() {
   const { active, mutate } = useStore();
   const project = active!;
   const gr = project.globalRules;
@@ -129,18 +129,6 @@ export default function RulesPage({ onGoEmployees }: { onGoEmployees?: () => voi
         )}
       </Card>
 
-      {/* 个人特殊要求入口说明 */}
-      <Card className="p-5 flex items-center justify-between gap-4 flex-wrap">
-        <div>
-          <div className="text-sm font-semibold text-slate-700">员工个人特殊要求</div>
-          <div className="text-xs text-slate-400 mt-1 leading-relaxed">
-            员工个人的必须休息、必须上班、指定班次、禁止班次及尽量休息 / 偏好班次 / 回避班次等要求，
-            已移至「员工管理」：编辑对应员工即可设置。
-            {project.rules.length > 0 && <span className="text-slate-500"> 当前共有 {project.rules.length} 条个人特殊要求。</span>}
-          </div>
-        </div>
-        {onGoEmployees && <Btn onClick={onGoEmployees}>去员工管理设置</Btn>}
-      </Card>
     </div>
   );
 }

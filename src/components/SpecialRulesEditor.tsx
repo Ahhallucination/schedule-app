@@ -39,8 +39,18 @@ export function SpecialRulesEditor({
   };
 
   const addRule = () => {
-    const s = Math.max(1, Math.min(days, Math.min(dateStart, dateEnd)));
-    const e = Math.max(1, Math.min(days, Math.max(dateStart, dateEnd)));
+    const end = info.allowRange ? dateEnd : dateStart;
+    if (end < dateStart) {
+      setError('结束日期不能早于开始日期');
+      return;
+    }
+    const s = Math.max(1, Math.min(days, dateStart));
+    const e = Math.max(1, Math.min(days, end));
+    if (rules.some((r) => r.type === type && r.dateStart === dateISO(year, month, s) &&
+      r.dateEnd === dateISO(year, month, e) && r.shiftId === (info.needShift ? effShiftId : undefined))) {
+      setError('相同要求已存在');
+      return;
+    }
     if (info.needShift && !effShiftId) {
       setError('请先在「班次管理」创建班次后再设置与班次相关的要求');
       return;
@@ -68,9 +78,9 @@ export function SpecialRulesEditor({
     <div className="rounded-xl border border-slate-200 p-3.5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-sm font-medium text-slate-700">特殊要求（个人排班需求）</div>
+          <div className="text-sm font-medium text-slate-700">指定日期的特殊要求</div>
           <div className="text-xs text-slate-400 mt-0.5">
-            指定某天必须休息 / 上班 / 上某班次，或尽量休息、偏好 / 回避某班次；保存员工后生效
+            仅作用于所选日期。长期班次偏好请在上方设置，保存员工后生效。
           </div>
         </div>
         <Btn size="sm" onClick={() => { setAdding((v) => !v); setError(''); if (!adding) resetForm(); }}>
@@ -118,7 +128,7 @@ export function SpecialRulesEditor({
           {error && <div className="text-xs text-rose-500">{error}</div>}
           <div className="flex items-center justify-between gap-2">
             <div className="text-[11px] text-slate-400">
-              {month + 1}月{Math.min(dateStart, dateEnd)}日
+              {month + 1}月{info.allowRange ? Math.min(dateStart, dateEnd) : dateStart}日
               {info.allowRange && dateStart !== dateEnd ? ` ~ ${month + 1}月${Math.max(dateStart, dateEnd)}日` : ''}
               {info.needShift ? ` · ${shifts.find((s) => s.id === effShiftId)?.name || '—'}` : ''}
             </div>

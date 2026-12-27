@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Card, Modal, PageHeader, useToast } from '../components/ui';
 import wechatDonate from '../assets/wechat-donate.jpg';
 
-const APP_VERSION = '1.3.0';
+import { APP_VERSION } from '../version';
 const GITHUB_URL = 'https://github.com/Ahhallucination/schedule-app';
 const EMAIL = 'sumatsuri@outlook.com';
 
@@ -69,7 +69,9 @@ export default function AboutPage() {
       <Card className="p-6 mb-4">
         <div className="text-sm font-semibold text-slate-700 mb-3">更新说明</div>
         <div className="space-y-2 text-sm text-slate-600 leading-relaxed">
-          <div><span className="text-slate-400 mr-2">2026-12-27</span>员工特殊要求移至员工管理；目标出勤默认硬性；优化排班流程导航与界面。</div>
+          <div><span className="text-slate-400 mr-2">2026-12-27</span><span className="text-indigo-600 mr-2">v1.3.2</span>优化班次均衡、倒班冲突修复和夜班连续排布。</div>
+          <div><span className="text-slate-400 mr-2">2026-12-27</span><span className="text-indigo-600 mr-2">v1.3.1</span>合并班次偏好选项，修复人力需求同步，优化流程导航与操作确认。</div>
+          <div><span className="text-slate-400 mr-2">v1.3.0</span>员工特殊要求移至员工管理；目标出勤默认硬性；优化排班流程导航与界面。</div>
           <div><span className="text-slate-400 mr-2">2026-12-27</span>修复界面与交互细节：全员目标出勤、班次页布局、切页重复排班与排班表出勤统计。</div>
           <div><span className="text-slate-400 mr-2">2026-12-27</span>优化排班算法，倒班衔接、连休与夜班连续排班更合理。</div>
           <div><span className="text-slate-400 mr-2">2026-12-27</span>新增员工休假方式偏好；新建班次默认不设置每日人数。</div>

@@ -1,7 +1,7 @@
 // 可行性检测：人力池、每日最大匹配（max-flow / 匈牙利增广）、全局容量
 // 输出明确的冲突原因与修改建议
 import type { Conflict, SolveInput } from './types';
-import { dayLabel, effMin, empName, shiftName } from './types';
+import { dayLabel, effMin, effMax, empName, shiftName } from './types';
 import type { Model } from './model';
 
 /** 某员工在 d 日是否可上 s 班（静态规则 + 锁定约束） */
@@ -178,10 +178,16 @@ export function checkFeasibility(input: SolveInput, model: Model): FeasibilityRe
       minTargetSum += minT;
     }
   }
-  if (minTargetSum > demandTotal) {
+  // 最低人数只是下限。仅在所有班次都有有限上限时比较出勤目标与容量。
+  let upperCapacity = 0;
+  for (let d = 0; d < D; d++) {
+    const shiftCap = input.shifts.reduce((sum, _, s) => sum + effMax(input, d, s), 0);
+    upperCapacity += Math.min(E, shiftCap);
+  }
+  if (minTargetSum > upperCapacity) {
     conflicts.push({
-      message: `员工硬性出勤目标合计至少 ${minTargetSum} 天，超过本月总需求 ${demandTotal} 人次`,
-      suggestions: ['提高每日人力需求', '将部分员工的出勤目标改为“尽量接近”（软约束）', '降低目标天数'],
+      message: `员工硬性出勤目标合计至少 ${minTargetSum} 天，超过班次上限允许的 ${upperCapacity} 人次`,
+      suggestions: ['提高每日班次人数上限', '将部分员工的出勤目标改为“尽量接近”（软约束）', '降低目标天数'],
     });
   }
 

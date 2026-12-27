@@ -6,8 +6,9 @@
 import type { Model } from './model';
 import type { SolveInput } from './types';
 import { effMax, effMin } from './types';
+import { restGapMinutes } from './time';
 import {
-  applyChange, dayBalanceCost, empCost, empHardParts, isWorked, makeCostCtx,
+  applyChange, dayBalanceCost, empCost, empHardParts, isWorked, makeCostCtx, targetDeviation, nightImbalance,
   type AssignMat, type CostCtx,
 } from './cost';
 
@@ -37,6 +38,8 @@ interface Vec {
   hard: number;
   /** 固定人数超员软成本 */
   dsoft: number;
+  target: number;
+  night: number;
   /** 其余软成本：出勤目标 + 每日/每班次均衡 + 夜班策略 + 公平性 + 偏好 + 连休/舒适度 */
   soft: number;
 }
@@ -45,6 +48,8 @@ function betterVec(a: Vec, b: Vec): boolean {
   if (a.ex !== b.ex) return a.ex < b.ex;
   if (a.hard !== b.hard) return a.hard < b.hard;
   if (a.dsoft !== b.dsoft) return a.dsoft < b.dsoft;
+  if (a.target !== b.target) return a.target < b.target;
+  if (Math.abs(a.night - b.night) > 1e-7) return a.night < b.night;
   return a.soft < b.soft - 1e-7;
 }
 
@@ -61,12 +66,13 @@ export async function improveSchedule(
   const S = input.shifts.length;
 
   let ctx: CostCtx = makeCostCtx(input, model);
-  let cur: Vec = { ex: 0, hard: 0, dsoft: 0, soft: 0 };
+  let cur: Vec = { ex: 0, hard: 0, dsoft: 0, target: 0, night: 0, soft: 0 };
   let iterations = 0;
   let userCancelled = false;
 
   const start = Date.now();
   const deadline = start + Math.max(200, opts.timeBudgetMs);
+  let protectDeadline = Infinity;
   const isLocked = (e: number, d: number) => !!input.lockedMask[e]?.[d];
   /** d 的相邻日期中是否有休息日（用于连休/分散休息优化的候选筛选） */
   const restAdj = (e: number, d: number): boolean =>
@@ -75,7 +81,7 @@ export async function improveSchedule(
   /** 时间 / 取消检查：仅用户取消返回 true 并标记 cancelled；时间耗尽只停止 */
   const stopProbe = (): boolean => {
     if (opts.isCancelled?.()) { userCancelled = true; return true; }
-    return Date.now() > deadline;
+    return Date.now() > Math.min(deadline, protectDeadline);
   };
   let checks = 0;
   const yielding = async () => {
@@ -102,33 +108,53 @@ export async function improveSchedule(
   function recomputeVec() {
     let ex = 0;
     let derived = 0;
+    let target = 0;
     let soft = 0;
     for (let e = 0; e < E; e++) {
       const hp = empHardParts(ctx, A, e);
       ex += hp.explicit;
       derived += hp.derived;
+      target += targetDeviation(ctx, e);
       soft += empCost(ctx, A, e);
     }
     cur = {
       ex,
       hard: 3 * ctx.demandHard + derived,
       dsoft: ctx.demandSoft,
+      target,
+      night: nightImbalance(ctx),
       soft: soft + dayBalanceCost(ctx),
     };
   }
   recomputeVec();
 
+  // 已均分且覆盖固定需求的夜班先保留，优先修复其余班次的休息与出勤。
+  const nightCounts = ctx.nightCounts;
+  let protectNights = ctx.nightDemandExplicit && input.nightMode !== 'spread' &&
+    nightCounts.length > 0 && Math.max(...nightCounts) - Math.min(...nightCounts) <= 1 &&
+    input.shifts.some((_, s) => input.night[s] && input.demandMode[s] !== 'auto') &&
+    input.shifts.every((_, s) => !input.night[s] || input.demandMode[s] === 'auto' ||
+      ctx.filled.every((row, d) => row[s] === effMin(input, d, s)));
+
+  if (protectNights) protectDeadline = start + Math.max(200, opts.timeBudgetMs * 0.35);
+
   const attempt = (changes: Change[]): boolean => {
+    if (protectNights && changes.some(({ e, d, v }) => {
+      const old = A[e][d];
+      return old !== v && ((old !== null && input.night[old]) || (v !== null && input.night[v]));
+    })) return false;
     const emps: number[] = [];
     for (const c of changes) if (!emps.includes(c.e)) emps.push(c.e);
     let oldEx = 0;
     let oldDerived = 0;
     let oldSoft = 0;
+    let oldTarget = 0;
     for (const e of emps) {
       const hp = empHardParts(ctx, A, e);
       oldEx += hp.explicit;
       oldDerived += hp.derived;
       oldSoft += empCost(ctx, A, e);
+      oldTarget += targetDeviation(ctx, e);
     }
     const oldDay = dayBalanceCost(ctx);
     const oldDemandHard = ctx.demandHard;
@@ -141,17 +167,21 @@ export async function improveSchedule(
     let newEx = 0;
     let newDerived = 0;
     let newSoft = 0;
+    let newTarget = 0;
     for (const e of emps) {
       const hp = empHardParts(ctx, A, e);
       newEx += hp.explicit;
       newDerived += hp.derived;
       newSoft += empCost(ctx, A, e);
+      newTarget += targetDeviation(ctx, e);
     }
     const newDay = dayBalanceCost(ctx);
     const cand: Vec = {
       ex: cur.ex - oldEx + newEx,
       hard: cur.hard - oldDerived + newDerived + 3 * (ctx.demandHard - oldDemandHard),
       dsoft: ctx.demandSoft,
+      target: cur.target - oldTarget + newTarget,
+      night: nightImbalance(ctx),
       soft: cur.soft - oldSoft + newSoft - oldDay + newDay,
     };
     if (betterVec(cand, cur)) {
@@ -181,6 +211,49 @@ export async function improveSchedule(
   const clearHardCache = () => hardCache.fill(-1);
 
   const isBetterCell = (e: number, d: number, v: number | null): boolean => attempt([{ e, d, v }]);
+
+  /** 优先修复倒班休息冲突。必要时同时交换两天的班次，保持双方出勤和每日人数。 */
+  const repairTransitions = (): boolean => {
+    let improved = false;
+    for (let e = 0; e < E; e++) {
+      if (empHardParts(ctx, A, e).derived === 0) continue;
+      let prev = -1;
+      const badDays = new Set<number>();
+      for (let d = 0; d < D; d++) {
+        const s = A[e][d];
+        if (s === null) continue;
+        if (prev >= 0) {
+          const before = A[e][prev] as number;
+          const short = restGapMinutes(input.shifts[before], prev, input.shifts[s], d) < input.minRestHours * 60;
+          const nightTurn = d === prev + 1 && input.night[before] && before !== s;
+          if (short || nightTurn) { badDays.add(prev); badDays.add(d); }
+        }
+        prev = d;
+      }
+      for (const d of badDays) {
+        if (isLocked(e, d)) continue;
+        for (let other = 0; other < E; other++) {
+          if ((++checks & 255) === 0 && stopProbe()) return improved;
+          const x = A[e][d], y = A[other][d];
+          if (other === e || x === null || y === null || x === y || isLocked(other, d)) continue;
+          if (!model.allowed[e][d][y] || !model.allowed[other][d][x]) continue;
+          if (attempt([{ e, d, v: y }, { e: other, d, v: x }])) { improved = true; continue; }
+          for (let d2 = 0; d2 < D; d2++) {
+            if ((++checks & 255) === 0 && stopProbe()) return improved;
+            if (d2 === d || isLocked(e, d2) || isLocked(other, d2)) continue;
+            const a = A[e][d2], b = A[other][d2];
+            if (a === null || b === null || a === b || !model.allowed[e][d2][b] || !model.allowed[other][d2][a]) continue;
+            if (attempt([{ e, d, v: y }, { e: other, d, v: x },
+              { e, d: d2, v: b }, { e: other, d: d2, v: a }])) {
+              improved = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    return improved;
+  };
 
   /** 邻域1：任意单格调整（上班↔休息、同日改班次） */
   const moveSingleCell = (): boolean => {
@@ -416,6 +489,40 @@ export async function improveSchedule(
     return improved;
   };
 
+  /** 连续窗口交换：允许窗口内夹有休息日，保持每日班次人数和双方出勤天数。
+   * 可一次调整多天夜班，避免单格交换难以合并夜班段。
+   */
+  const moveNightWindowSwap = (): boolean => {
+    if (input.nightMode === 'spread') return false;
+    let improved = false;
+    const night = (v: number | null) => v !== null && !!input.night[v];
+    for (let e1 = 0; e1 < E; e1++) {
+      for (let e2 = e1 + 1; e2 < E; e2++) {
+        for (let a = 0; a < D; a++) {
+          if ((++checks & 255) === 0 && stopProbe()) return improved;
+          if (night(A[e1][a]) === night(A[e2][a])) continue;
+          let workDelta = 0;
+          let nightDiff = 0;
+          const changes: Change[] = [];
+          for (let d = a; d < Math.min(D, a + 7); d++) {
+            if (isLocked(e1, d) || isLocked(e2, d)) break;
+            const x = A[e1][d], y = A[e2][d];
+            if ((y !== null && !model.allowed[e1][d][y]) ||
+                (x !== null && !model.allowed[e2][d][x])) break;
+            workDelta += Number(x !== null) - Number(y !== null);
+            nightDiff += Number(night(x)) - Number(night(y));
+            if (x !== y) changes.push({ e: e1, d, v: y }, { e: e2, d, v: x });
+            if (d > a && workDelta === 0 && nightDiff !== 0 && attempt(changes)) {
+              improved = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    return improved;
+  };
+
   /** 邻域5：跨日互换（e1 上 d1、休 d2；e2 上 d2、休 d1 → 两人交换工作日；每天人数与班次不变） */
   const moveCrossSwap = (): boolean => {
     let improved = false;
@@ -429,6 +536,7 @@ export async function improveSchedule(
           if (s1 === null || isLocked(e1, d1)) continue;
           if (A[e2][d1] !== null || isLocked(e2, d1) || !model.allowed[e2][d1][s1]) continue;
           for (let d2 = 0; d2 < D; d2++) {
+            if ((++checks & 1023) === 0 && stopProbe()) return improved;
             if (d2 === d1) continue;
             const s2 = A[e2][d2];
             if (s2 === null || isLocked(e2, d2)) continue;
@@ -477,6 +585,8 @@ export async function improveSchedule(
     for (let pass = 0; pass < maxPasses; pass++) {
       if (stopProbe()) break;
       let improved = false;
+      if (repairTransitions()) improved = true;
+      if (stopProbe()) break;
       if (moveSingleCell()) improved = true;
       if (stopProbe()) break;
       if (allowYield) await maybePause();
@@ -495,6 +605,9 @@ export async function improveSchedule(
       if (moveNightSegmentSwap()) improved = true;
       if (stopProbe()) break;
       if (allowYield) await maybePause();
+      if (moveNightWindowSwap()) improved = true;
+      if (stopProbe()) break;
+      if (allowYield) await maybePause();
       if (moveCrossSwap()) improved = true;
       if (!improved) break;
       if (allowYield) await maybePause();
@@ -506,6 +619,11 @@ export async function improveSchedule(
 
   // ==== 阶段 1：确定性下降 ====
   await descend(40, true);
+  if (protectNights) {
+    protectNights = false;
+    protectDeadline = Infinity;
+    if (!stopProbe()) await descend(20, true);
+  }
   if (userCancelled) {
     return { iterations, cancelled: true, ctx };
   }

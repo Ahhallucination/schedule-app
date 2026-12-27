@@ -1,7 +1,7 @@
 // 本地持久化：localStorage，自动保存 + 恢复
 import type { DB, Project, Prefs } from './types';
 import { defaultPrefs, defaultGlobalRules } from './types';
-import { daysInMonth, dateISO } from './utils';
+import { daysInMonth, dateISO, shiftCrossDay } from './utils';
 import { uid } from './utils';
 
 const KEY = 'schedkeeper.db.v1';
@@ -38,6 +38,8 @@ export function sanitizeProject(p: any): Project | null {
       demandMode: (s && ['fixed', 'min', 'range', 'auto'].includes(s.demandMode)) ? s.demandMode : 'fixed',
       defaultMaxCount: Number(s?.defaultMaxCount ?? s?.defaultCount ?? 0) || 0,
       isNight: !!s?.isNight,
+      crossDay: typeof s?.startTime === 'string' && typeof s?.endTime === 'string'
+        ? shiftCrossDay(s.startTime, s.endTime) : !!s?.crossDay,
     })) : [],
     requirements: p.requirements && typeof p.requirements === 'object' ? p.requirements : {},
     maxRequirements: p.maxRequirements && typeof p.maxRequirements === 'object' ? p.maxRequirements : {},
@@ -141,7 +143,7 @@ export function defaultShiftTemplates() {
   return [
     { ...mk('白班', '白', '08:00', '17:00', '日班'), color: 0 },
     { ...mk('中班', '中', '16:00', '00:00', '傍晚至午夜，跨天'), color: 1 },
-    { ...mk('夜班', '夜', '00:00', '08:00', '凌晨班，跨天；已标记为夜班（默认最多连续 7 天，可按需调整）', ), color: 2, maxConsecutiveDays: 7, isNight: true },
+    { ...mk('夜班', '夜', '00:00', '08:00', '凌晨班；已标记为夜班（默认最多连续 7 天，可按需调整）', ), color: 2, maxConsecutiveDays: 7, isNight: true },
   ];
 }
 

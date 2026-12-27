@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
-import { Btn, Card, Empty, Modal, useToast, Badge, Segmented, Spinner, PageHeader } from '../components/ui';
+import { Btn, Card, Confirm, Empty, Modal, useToast, Badge, Segmented, Spinner, PageHeader } from '../components/ui';
 import { REST_COLOR, SHIFT_PALETTE, type Project } from '../types';
 import { dateISO, daysInMonth, isWeekend, monthLabel, weekdayOf, WEEKDAY_NAMES } from '../utils';
 import { buildSolveInput, assignmentsToSchedule, evaluateProject } from '../engine/input';
@@ -22,6 +22,7 @@ export default function SchedulePage({ solveRequest, onSolveRequestHandled }: { 
   const [solving, setSolving] = useState<{ pct: number; msg: string } | null>(null);
   const cancelRef = useRef(false);
   const [summary, setSummary] = useState<SolveOutput | null>(null);
+  const [confirmFull, setConfirmFull] = useState(false);
   const [popover, setPopover] = useState<{ pos: CellPos; x: number; y: number } | null>(null);
   const [activeCell, setActiveCell] = useState<CellPos | null>(null);
   const [searchQ, setSearchQ] = useState('');
@@ -81,6 +82,12 @@ export default function SchedulePage({ solveRequest, onSolveRequestHandled }: { 
       (a, row) => a + project.shifts.reduce((x, s) => x + (s.demandMode === 'auto' ? 0 : (row[s.id] || 0)), 0), 0
     );
     if (demandTotal === 0 && autoShifts.length === 0) { toast('人力需求为空，请先在「人力需求」设置每天需要的人数', 'error'); return; }
+    if (demandTotal === 0 && autoShifts.length > 0 &&
+      !project.employees.some((e) => e.active && (e.targetWorkDays ?? 0) > 0) &&
+      !project.rules.some((r) => r.type === 'mustWork' || r.type === 'mustShift')) {
+      toast('自动人数模式需要员工出勤目标，请先设置目标出勤或每日人力需求', 'warn');
+      return;
+    }
     if (mode === 'reopt' && !project.schedule) { toast('还没有排班结果，请先「自动排班」', 'warn'); return; }
 
     cancelRef.current = false;
@@ -126,11 +133,16 @@ export default function SchedulePage({ solveRequest, onSolveRequestHandled }: { 
     }
   };
 
+  const requestFull = () => {
+    if (project.schedule) setConfirmFull(true);
+    else void runSolve('full');
+  };
+
   // 顶栏“自动排班”触发：只响应新的求解请求，切换页面返回时不重复计算
   useEffect(() => {
     if (!solveRequest) return;
     onSolveRequestHandled();
-    runSolve('full');
+    requestFull();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [solveRequest]);
 
@@ -210,6 +222,10 @@ export default function SchedulePage({ solveRequest, onSolveRequestHandled }: { 
 
   return (
     <div className="p-4 h-full flex flex-col min-h-0">
+      <Confirm open={confirmFull} onClose={() => setConfirmFull(false)}
+        onConfirm={() => { void runSolve('full'); }}
+        title="重新生成排班" confirmText="重新生成"
+        message="重新生成可能覆盖当前排班和手工调整。若要保留锁定格，请使用「重新优化（未锁定）」。" />
       {/* 工具栏 */}
       <div className="flex items-center gap-2 mb-3 flex-wrap">
         <div className="flex items-center gap-1 bg-slate-100 rounded-lg p-0.5">
@@ -251,7 +267,7 @@ export default function SchedulePage({ solveRequest, onSolveRequestHandled }: { 
             <Btn size="sm" onClick={() => runSolve('reopt')} disabled={!!solving} title="只调整未锁定的排班，锁定的格子保持不变">
               重新优化（未锁定）
             </Btn>
-            <Btn size="sm" variant="primary" onClick={() => runSolve('full')} disabled={!!solving}>自动排班</Btn>
+            <Btn size="sm" variant="primary" onClick={requestFull} disabled={!!solving}>自动排班</Btn>
             <Btn size="sm" onClick={async () => {
               try {
                 await exportProjectExcel(project, liveEval);
@@ -287,7 +303,7 @@ export default function SchedulePage({ solveRequest, onSolveRequestHandled }: { 
                     label="人力需求已设置"
                   />
                 </div>
-                <Btn variant="primary" onClick={() => runSolve('full')} disabled={!!solving}>
+                <Btn variant="primary" onClick={requestFull} disabled={!!solving}>
                   开始自动排班
                 </Btn>
               </div>

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { StoreProvider, useStore } from './store';
 import { ToastProvider, useToast, Btn } from './components/ui';
 import { formatTime, monthLabel } from './utils';
+import { Workflow } from './components/Workflow';
+import { APP_VERSION } from './version';
 import OverviewPage from './pages/Overview';
 import ProjectsPage from './pages/Projects';
 import EmployeesPage from './pages/Employees';
@@ -33,6 +35,7 @@ const NAV: { id: PageId; label: string; icon: React.ReactNode; needProject: bool
 function Shell() {
   const [page, setPage] = useState<PageId>('overview');
   const [pendingSolve, setPendingSolve] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
   const store = useStore();
   const { toast } = useToast();
   const { active, savedAt, saveError } = store;
@@ -43,6 +46,9 @@ function Shell() {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const k = e.key.toLowerCase();
+      const target = e.target as HTMLElement | null;
+      const editing = !!target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
+      if (editing && ['z', 'y', 'f'].includes(k)) return;
       if (k === 's') {
         e.preventDefault();
         store.saveNow();
@@ -93,21 +99,22 @@ function Shell() {
   return (
     <div className="h-full flex">
       {/* 侧边导航 */}
-      <aside className="w-52 shrink-0 bg-white border-r border-slate-200/80 flex flex-col">
+      {navOpen && <button aria-label="关闭导航" className="fixed inset-0 bg-slate-900/30 z-30 md:hidden" onClick={() => setNavOpen(false)} />}
+      <aside className={`w-52 shrink-0 bg-white border-r border-slate-200/80 flex flex-col fixed inset-y-0 left-0 z-40 md:static ${navOpen ? '' : 'hidden md:flex'}`}>
         <div className="px-4 pt-4 pb-3 flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M9 9v11M15 9v11M3 14.5h18"/></svg>
           </div>
           <div>
             <div className="font-bold text-slate-800 text-sm leading-tight">排班管家</div>
-            <div className="text-[10px] text-slate-400">智能排班管理</div>
+            <div className="text-[10px] text-slate-400">智能排班管理 · v{APP_VERSION}</div>
           </div>
         </div>
         <nav className="flex-1 px-2.5 py-2 space-y-0.5 overflow-y-auto">
           {NAV.map((n) => (
             <button
               key={n.id}
-              onClick={() => setPage(n.id)}
+              onClick={() => { setPage(n.id); setNavOpen(false); }}
               className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
                 page === n.id
                   ? 'bg-indigo-50 text-indigo-700 font-medium'
@@ -133,10 +140,11 @@ function Shell() {
       {/* 主区域 */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* 顶栏 */}
-        <header className="h-14 shrink-0 bg-white border-b border-slate-200/80 flex items-center px-5 gap-3">
+        <header className="min-h-14 shrink-0 bg-white border-b border-slate-200/80 flex items-center px-3 sm:px-5 gap-2 sm:gap-3 flex-wrap py-2">
+          <button type="button" className="md:hidden text-slate-600 p-1" aria-label="打开导航" onClick={() => setNavOpen(true)}>☰</button>
           {active ? (
             <>
-              <div className="font-semibold text-slate-700 truncate max-w-64">{active.name}</div>
+              <div className="font-semibold text-slate-700 truncate max-w-36 sm:max-w-64">{active.name}</div>
               <span className="text-xs text-slate-400 bg-slate-100 rounded-full px-2.5 py-1">{monthLabel(active.year, active.month)}</span>
               {active.scheduleMeta && (
                 <span className={`text-xs rounded-full px-2.5 py-1 ${active.scheduleMeta.status === 'ok' ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'}`}>
@@ -162,13 +170,14 @@ function Shell() {
           </Btn>
         </header>
 
-        <main className="flex-1 overflow-y-auto">
+        {active && <Workflow page={page} project={active} navigate={setPage} />}
+        <main key={page} className="flex-1 overflow-y-auto">
           {page === 'overview' && <OverviewPage onNavigate={setPage} />}
           {page === 'projects' && <ProjectsPage onNavigate={setPage} />}
           {page === 'employees' && (needProjectGuard('employees') ?? <EmployeesPage />)}
           {page === 'shifts' && (needProjectGuard('shifts') ?? <ShiftsPage />)}
           {page === 'requirements' && (needProjectGuard('requirements') ?? <RequirementsPage />)}
-          {page === 'rules' && (needProjectGuard('rules') ?? <RulesPage onGoEmployees={() => setPage('employees')} />)}
+          {page === 'rules' && (needProjectGuard('rules') ?? <RulesPage />)}
           {page === 'schedule' && (needProjectGuard('schedule') ?? <SchedulePage solveRequest={pendingSolve} onSolveRequestHandled={() => setPendingSolve(false)} />)}
           {page === 'stats' && (needProjectGuard('stats') ?? <StatsPage />)}
           {page === 'settings' && <SettingsPage />}

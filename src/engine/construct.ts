@@ -4,7 +4,7 @@ import type { Model } from './model';
 import type { SolveInput } from './types';
 import { effMax, effMin } from './types';
 import {
-  applyChange, dayBalanceCost, empCost, empHardParts, makeCostCtx, UND,
+  applyChange, dayBalanceCost, empCost, empHardParts, makeCostCtx, targetDeviation, UND,
   type AssignMat, type Cell, type CostCtx,
 } from './cost';
 
@@ -18,6 +18,7 @@ interface Delta {
   ex: number;
   hard: number;
   dsoft: number;
+  target: number;
   soft: number;
 }
 
@@ -25,6 +26,7 @@ function betterDelta(a: Delta, b: Delta): boolean {
   if (a.ex !== b.ex) return a.ex < b.ex;
   if (a.hard !== b.hard) return a.hard < b.hard;
   if (a.dsoft !== b.dsoft) return a.dsoft < b.dsoft;
+  if (a.target !== b.target) return a.target < b.target;
   return a.soft < b.soft - 1e-9;
 }
 
@@ -36,6 +38,7 @@ function evalSet(ctx: CostCtx, A: AssignMat, e: number, d: number, s: number | n
   const soft0 = empCost(ctx, A, e) + dayBalanceCost(ctx);
   const dh0 = ctx.demandHard;
   const ds0 = ctx.demandSoft;
+  const target0 = targetDeviation(ctx, e);
 
   A[e][d] = s;
   applyChange(ctx, e, d, prev, s);
@@ -46,6 +49,7 @@ function evalSet(ctx: CostCtx, A: AssignMat, e: number, d: number, s: number | n
     ex: hp1.explicit - hp0.explicit,
     hard: 3 * (ctx.demandHard - dh0) + (hp1.derived - hp0.derived),
     dsoft: ctx.demandSoft - ds0,
+    target: targetDeviation(ctx, e) - target0,
     soft: soft1 - soft0,
   };
 
@@ -321,7 +325,7 @@ export function constructSchedule(input: SolveInput, model: Model, order: Constr
       if (input.lockedMask[e]?.[d]) continue;
       for (let s = 0; s < S; s++) {
         if (!model.allowed[e][d][s]) continue;
-        if (input.demandMode[s] !== 'fixed' && ctx.filled[d][s] >= effMax(input, d, s)) continue; // range 上限
+        if (ctx.filled[d][s] >= effMax(input, d, s)) continue; // 固定人数与范围均遵守上限
         const delta = evalSet(ctx, A, e, d, s);
         if (soft && (delta.ex > 0 || delta.hard > 0 || delta.dsoft > 0)) continue;
         if (bestDelta === null || betterDelta(delta, bestDelta)) {

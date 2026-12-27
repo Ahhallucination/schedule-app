@@ -67,6 +67,10 @@ export function buildModel(input: SolveInput): Model {
 
   for (const r of rules) {
     if (r.emp < 0 || r.emp >= E) continue;
+    if (['mustShift', 'forbidShift', 'preferShift', 'avoidShift'].includes(r.type) && (r.shift < 0 || r.shift >= S)) {
+      addRuleConflict(`规则无效：${empName(input, r.emp)} 的特殊要求引用了不存在的班次`, '请在员工管理中重新选择班次或删除该要求');
+      continue;
+    }
     const d0 = Math.max(0, r.d0);
     const d1 = Math.min(D - 1, r.d1);
     if (d0 > d1) continue;

@@ -4,7 +4,8 @@ import { Btn, Card, Confirm, Empty, Field, Modal, NumInput, Sel, TextInput, Togg
 import { DEMAND_MODE_INFO, SHIFT_PALETTE, type DemandMode } from '../types';
 import type { Shift } from '../types';
 import { fmtMinutes, shiftCrossDay, parseHM, shiftDurationMinutes } from '../utils';
-import { ensureMaxRequirements, newShiftFor, prefillShiftRequirements, removeShiftEverywhere } from '../storage';
+import { newShiftFor, removeShiftEverywhere } from '../storage';
+import { syncShiftDemand, type DemandSync } from '../shiftDemand';
 
 export default function ShiftsPage() {
   const { active, mutate } = useStore();
@@ -13,6 +14,10 @@ export default function ShiftsPage() {
   const [editShift, setEditShift] = useState<Shift | null>(null);
   const [isNew, setIsNew] = useState(false);
   const [delId, setDelId] = useState<string | null>(null);
+  const [demandSync, setDemandSync] = useState<DemandSync>('matching');
+  const original = project.shifts.find((s) => s.id === editShift?.id);
+  const demandChanged = !!editShift && !!original && editShift.demandMode !== 'auto' &&
+    (editShift.defaultCount !== original.defaultCount || editShift.defaultMaxCount !== original.defaultMaxCount || editShift.demandMode !== original.demandMode);
 
   const saveShift = (s: Shift) => {
     if (!s.name.trim()) { toast('请输入班次名称', 'warn'); return; }
@@ -34,13 +39,13 @@ export default function ShiftsPage() {
     };
     mutate((p) => {
       const idx = p.shifts.findIndex((x) => x.id === clean.id);
+      const previous = idx >= 0 ? p.shifts[idx] : undefined;
       if (idx >= 0) {
         p.shifts[idx] = clean;
       } else {
         p.shifts.push(clean);
       }
-      prefillShiftRequirements(p, clean.id, clean.defaultCount, clean.defaultMaxCount);
-      if (clean.demandMode === 'range') ensureMaxRequirements(p, clean.id);
+      syncShiftDemand(p, previous, clean, demandSync);
     });
     setEditShift(null);
     toast(isNew ? '已创建班次' : '已保存班次', 'success');
@@ -119,7 +124,7 @@ export default function ShiftsPage() {
                   <div className="ml-auto flex items-center gap-1 shrink-0">
                     <Btn size="sm" variant="ghost" onClick={() => move(i, -1)} disabled={i === 0} title="上移">↑</Btn>
                     <Btn size="sm" variant="ghost" onClick={() => move(i, 1)} disabled={i === project.shifts.length - 1} title="下移">↓</Btn>
-                    <Btn size="sm" variant="ghost" onClick={() => { setIsNew(false); setEditShift(structuredClone(s)); }}>编辑</Btn>
+                    <Btn size="sm" variant="ghost" onClick={() => { setIsNew(false); setDemandSync('matching'); setEditShift(structuredClone(s)); }}>编辑</Btn>
                     <Btn size="sm" variant="dangerSoft" onClick={() => setDelId(s.id)}>删除</Btn>
                   </div>
                 </div>
@@ -193,6 +198,16 @@ export default function ShiftsPage() {
                   </Field>
                 )}
               </div>
+            )}
+
+            {demandChanged && (
+              <Field label="同步人力需求" hint="已按日期单独调整的人数会保留，除非选择覆盖全月。">
+                <Sel value={demandSync} onChange={(v) => setDemandSync(v as DemandSync)}>
+                  <option value="matching">更新仍使用旧默认人数的日期</option>
+                  <option value="all">覆盖全月该班次人数</option>
+                  <option value="keep">保留已有日期人数</option>
+                </Sel>
+              </Field>
             )}
 
             <div className="grid grid-cols-2 gap-3 items-end">

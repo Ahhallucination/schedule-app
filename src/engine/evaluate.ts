@@ -70,7 +70,7 @@ export function evaluateSchedule(input: SolveInput, model: Model, A: AssignMat):
       } else if (mode === 'fixed' && f > req) {
         extraCount += f - req;
         violations.push({
-          emp: -1, day: d, shift: s, hard: false, kind: 'extra',
+          emp: -1, day: d, shift: s, hard: true, kind: 'extra',
           message: `${dayLabel(input, d)}「${shiftName(input, s)}」需求 ${req} 人，当前安排了 ${f} 人（超员 ${f - req} 人）`,
         });
       } else if (mode === 'range' && f > Math.max(input.maxDemand[d]?.[s] ?? req, req)) {
