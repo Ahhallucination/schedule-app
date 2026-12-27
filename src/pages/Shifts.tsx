@@ -43,7 +43,7 @@ export default function ShiftsPage() {
       if (clean.demandMode === 'range') ensureMaxRequirements(p, clean.id);
     });
     setEditShift(null);
-    toast(isNew ? '已创建班次并初始化每日需求' : '已保存班次', 'success');
+    toast(isNew ? '已创建班次' : '已保存班次', 'success');
   };
 
   const move = (idx: number, dir: -1 | 1) => {

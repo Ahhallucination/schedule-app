@@ -3,13 +3,14 @@ import { useStore } from '../store';
 import { Btn, Confirm, Empty, Field, Modal, NumInput, Sel, TextInput, Toggle, useToast, Badge, Card } from '../components/ui';
 import { parseNameList, uid } from '../utils';
 import { parseEmployeeFile } from '../excel';
-import type { Employee, Project } from '../types';
+import type { Employee, Project, RestStyle } from '../types';
+import { REST_STYLE_INFO } from '../types';
 
 function emptyEmployee(): Employee {
   return {
     id: uid(), name: '', employeeCode: '', skills: [], active: true,
     targetWorkDays: null, targetTolerance: 0, targetHard: false,
-    preferences: { preferredShifts: [], avoidShifts: [], preferWeekendRest: false },
+    preferences: { preferredShifts: [], avoidShifts: [], preferWeekendRest: false, restStyle: 'consecutive' },
   };
 }
 
@@ -291,6 +292,25 @@ export default function EmployeesPage() {
               selected={editEmp.preferences.avoidShifts}
               onChange={(ids) => setEditEmp({ ...editEmp, preferences: { ...editEmp.preferences, avoidShifts: ids } })}
             />
+            <div>
+              <div className="text-xs font-medium text-slate-600 mb-1.5">休假方式偏好</div>
+              <div className="grid grid-cols-2 gap-2">
+                {(Object.keys(REST_STYLE_INFO) as RestStyle[]).map((k) => {
+                  const cur = editEmp.preferences.restStyle ?? 'consecutive';
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setEditEmp({ ...editEmp, preferences: { ...editEmp.preferences, restStyle: k } })}
+                      className={`px-3 py-2 rounded-lg border text-left transition-colors ${cur === k ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600 hover:border-slate-300'}`}
+                    >
+                      <div className="text-sm font-medium">{REST_STYLE_INFO[k].label}</div>
+                      <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">{REST_STYLE_INFO[k].desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <div className="flex items-center gap-6">
               <Toggle
                 checked={editEmp.preferences.preferWeekendRest}
@@ -415,6 +435,7 @@ function prefSummary(e: Employee, project: Project): string {
     parts.push('回避 ' + e.preferences.avoidShifts.map((id) => project.shifts.find((s) => s.id === id)?.name).filter(Boolean).join('/'));
   }
   if (e.preferences.preferWeekendRest) parts.push('周末休息');
+  if (e.preferences.restStyle === 'spread') parts.push('分散休假');
   return parts.join('；') || '—';
 }
 

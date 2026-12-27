@@ -146,7 +146,8 @@ async function main() {
     ok('旧班次默认 demandMode=fixed', p!.shifts[0].demandMode === 'fixed');
     ok('旧班次默认 isNight=false', p!.shifts[0].isNight === false);
     ok('旧数据员工/需求保留', p!.employees.length === 1 && p!.requirements['2026-11-01'].s1 === 8);
-    ok('nightMode 默认 spread', p!.globalRules.nightMode === 'spread');
+    ok('nightMode 旧数据默认迁移为 consecutive', p!.globalRules.nightMode === 'consecutive');
+    ok('员工休假方式默认 consecutive', p!.employees[0].preferences.restStyle === 'consecutive');
   }
 
   // 测试 6：夜班均衡分散

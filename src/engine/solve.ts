@@ -133,5 +133,5 @@ function aborted(t0: number): SolveOutput {
 }
 
 function zeroScore(): Score {
-  return { total: 0, hardRate: 0, demandRate: 0, prefRate: 0, fairness: 0, workFairness: 0, weekendFairness: 0, shiftFairness: [] };
+  return { total: 0, hardRate: 0, demandRate: 0, prefRate: 0, fairness: 0, workFairness: 0, weekendFairness: 0, shiftFairness: [], dailyFairness: 0 };
 }

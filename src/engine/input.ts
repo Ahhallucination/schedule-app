@@ -50,6 +50,7 @@ export function buildSolveInput(project: Project): BuiltInput {
         e.preferences.avoidShifts.map((id) => shiftIdx.get(id)).filter((x): x is number => x !== undefined)
       ),
       preferWeekendRest: e.preferences.preferWeekendRest,
+      restStyle: e.preferences.restStyle === 'spread' ? 'spread' : 'consecutive',
     };
   });
 
@@ -71,7 +72,7 @@ export function buildSolveInput(project: Project): BuiltInput {
 
   // 夜班标记
   const night = project.shifts.map((s) => !!s.isNight);
-  const grNightMode = project.globalRules.nightMode ?? 'spread';
+  const grNightMode = project.globalRules.nightMode ?? 'consecutive';
   const nightMode: 'spread' | 'consecutive' | 'targeted' =
     grNightMode === 'consecutive' || grNightMode === 'targeted' ? grNightMode : 'spread';
   const nightTarget = Math.max(1, Math.min(10, project.globalRules.nightTargetDays ?? 2));

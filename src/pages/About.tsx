@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Card, Modal, PageHeader, useToast } from '../components/ui';
 import wechatDonate from '../assets/wechat-donate.jpg';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const GITHUB_URL = 'https://github.com/Ahhallucination/schedule-app';
 const EMAIL = 'sumatsuri@outlook.com';
 
@@ -67,34 +67,10 @@ export default function AboutPage() {
       </Card>
 
       <Card className="p-6 mb-4">
-        <div className="text-sm font-semibold text-slate-700 mb-1">更新说明 · v1.1.0</div>
-        <div className="text-xs text-slate-400 mb-4">本次迭代：升级人力需求配置方式、增加夜班集中排布策略、优化排班算法。</div>
-        <div className="space-y-4 text-sm text-slate-600">
-          <div>
-            <div className="font-medium text-slate-700 mb-1">① 班次人力需求模式（四选一）</div>
-            <ul className="list-disc pl-5 space-y-1 text-slate-500 leading-relaxed">
-              <li><b>固定人数</b>：按指定人数精确安排（原有模式，旧项目数据完整保留）。</li>
-              <li><b>不少于指定人数</b>：达到最低值守人数即可，其余按公平性与员工目标出勤安排。</li>
-              <li><b>人数范围</b>：控制在最少~最多之间，支持按日期单独调整上下限。</li>
-              <li><b>不设置人力需求</b>：根据员工目标出勤天数与排班规则自动生成合理排班，不出现虚假缺口。</li>
-            </ul>
-          </div>
-          <div>
-            <div className="font-medium text-slate-700 mb-1">② 夜班排布策略</div>
-            <ul className="list-disc pl-5 space-y-1 text-slate-500 leading-relaxed">
-              <li><b>均衡分散</b>：夜班均匀分布（原有逻辑）。</li>
-              <li><b>尽量连续</b>：多个夜班尽量排成连续夜班段，减少孤立单日夜班。</li>
-              <li><b>指定连续天数</b>：每段连续夜班尽量接近目标天数（软目标，遵守硬约束）。</li>
-              <li>可在「班次管理」中标记哪些班次属于夜班，不依赖班次名称判断。</li>
-            </ul>
-          </div>
-          <div>
-            <div className="font-medium text-slate-700 mb-1">③ 算法优化</div>
-            <ul className="list-disc pl-5 space-y-1 text-slate-500 leading-relaxed">
-              <li>明确目标优先级：硬约束 → 人力需求合法性 → 员工出勤目标 → 夜班排布策略 → 整体公平性 → 员工软偏好。</li>
-              <li>排班结果新增夜班统计：本月夜班次数、连续段数、最长连续天数、孤立夜班、连续目标达成情况。</li>
-            </ul>
-          </div>
+        <div className="text-sm font-semibold text-slate-700 mb-3">更新说明</div>
+        <div className="space-y-2 text-sm text-slate-600 leading-relaxed">
+          <div><span className="text-slate-400 mr-2">2026-12-27</span>优化排班算法，倒班衔接、连休与夜班连续排班更合理。</div>
+          <div><span className="text-slate-400 mr-2">2026-12-27</span>新增员工休假方式偏好；新建班次默认不设置每日人数。</div>
         </div>
       </Card>
 

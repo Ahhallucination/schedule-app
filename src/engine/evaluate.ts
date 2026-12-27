@@ -1,7 +1,7 @@
 // 排班结果评估：硬约束违反清单、评分、统计、单元格解释
 import type { Model } from './model';
 import type { EmpStat, EvalResult, Score, SolveInput, Violation } from './types';
-import { dayLabel, empName, shiftName } from './types';
+import { dayLabel, effMin, empName, shiftName } from './types';
 import { restGapMinutes, shiftTimeText } from './time';
 import { empHardViol, isWorked, makeCostCtx, applyChange, empCost, type AssignMat } from './cost';
 
@@ -167,6 +167,21 @@ export function evaluateSchedule(input: SolveInput, model: Model, A: AssignMat):
       prevD = d;
     }
 
+    // 夜班后次日直接转其他班次（夜班与白班之间没有休息日）
+    for (let d = 0; d + 1 < D; d++) {
+      const a = A[e][d];
+      const b = A[e][d + 1];
+      if (isWorked(a) && isWorked(b)) {
+        const sa = a as number;
+        if (input.night[sa] && b !== sa) {
+          violations.push({
+            emp: e, day: d + 1, shift: b as number, hard: true, kind: 'nightTransition',
+            message: `${emp.name} ${dayLabel(input, d)}「${shiftName(input, sa)}」结束后，${dayLabel(input, d + 1)} 被安排「${shiftName(input, b as number)}」，夜班后次日应休息或继续同一夜班`,
+          });
+        }
+      }
+    }
+
     // 日期级硬规则
     for (let d = 0; d < D; d++) {
       const v = A[e][d];
@@ -195,24 +210,34 @@ export function evaluateSchedule(input: SolveInput, model: Model, A: AssignMat):
           message: `${emp.name} 被禁止上「${shiftName(input, v as number)}」，但在 ${dayLabel(input, d)} 被安排了该班次`,
         });
       }
-      // 软偏好统计
+      // 软偏好统计（按“偏好机会”口径：每个偏好日计 1 次，满足/未满足都计入）
       if (model.preferRestAt[e][d]) {
         prefTotal++;
         if (!isWorked(v)) prefSatisfied++;
       }
+      if (model.preferShiftAt[e][d] >= 0) {
+        prefTotal++;
+        if (isWorked(v) && (v as number) === model.preferShiftAt[e][d]) prefSatisfied++;
+      }
+      if (model.avoidAt[e][d].some((x) => x)) {
+        const avoidedWorked = isWorked(v) && model.avoidAt[e][d][v as number];
+        // 同一天有多个回避偏好时逐个统计；未上被回避班次即视为满足
+        for (let s = 0; s < S; s++) {
+          if (!model.avoidAt[e][d][s]) continue;
+          prefTotal++;
+          if (!avoidedWorked || (v as number) !== s) prefSatisfied++;
+        }
+      }
       if (isWorked(v)) {
         const s = v as number;
-        if (model.avoidAt[e][d][s]) { prefTotal++; }
-        else if (model.preferShiftAt[e][d] >= 0) {
-          prefTotal++;
-          if (s === model.preferShiftAt[e][d]) prefSatisfied++;
-        } else if (emp.preferredShifts.size > 0) {
+        if (emp.preferredShifts.size > 0) {
           prefTotal++;
           if (emp.preferredShifts.has(s)) prefSatisfied++;
         }
-        if (emp.preferWeekendRest && ctx.weekend[d]) {
-          prefTotal++;
-        }
+      }
+      if (emp.preferWeekendRest && ctx.weekend[d]) {
+        prefTotal++;
+        if (!isWorked(v)) prefSatisfied++;
       }
     }
 
@@ -242,7 +267,7 @@ export function evaluateSchedule(input: SolveInput, model: Model, A: AssignMat):
       } else if (input.nightMode === 'targeted') {
         nightTargetMet = night.runs.every((len) => len === input.nightTarget);
       } else {
-        nightTargetMet = night.isolated === 0;
+        nightTargetMet = night.runs.length <= 1;
       }
     }
 
@@ -274,10 +299,25 @@ export function evaluateSchedule(input: SolveInput, model: Model, A: AssignMat):
     ? shiftFairness.reduce((a, b, i) => a + b * (input.shifts[i].fairnessWeight / 2), 0) /
       input.shifts.reduce((a, sh) => a + sh.fairnessWeight / 2, 0)
     : 1;
-  const fairness = (shiftFairnessAvg + workFairness + weekendFairness) / 3;
+  // 每日分布均衡度（v1.2.0）：衡量“超出最低需求的人力”是否均匀铺开到每天、每个班次
+  const dayExtras = (d: number): number => {
+    let tot = 0;
+    let base = 0;
+    for (let s = 0; s < S; s++) { tot += ctx.filled[d][s]; base += effMin(input, d, s); }
+    return Math.max(0, tot - base);
+  };
+  const totalDailyFair = fairnessRate(Array.from({ length: D }, (_, d) => dayExtras(d)));
+  let shiftDailySum = 0;
+  for (let s = 0; s < S; s++) {
+    const extras: number[] = [];
+    for (let d = 0; d < D; d++) extras.push(Math.max(0, ctx.filled[d][s] - effMin(input, d, s)));
+    shiftDailySum += fairnessRate(extras);
+  }
+  const dailyFairness = (totalDailyFair + (S > 0 ? shiftDailySum / S : 1)) / 2;
+  const fairness = (shiftFairnessAvg + workFairness + weekendFairness + dailyFairness) / 4;
   let total = Math.round(100 * (0.4 * hardRate + 0.25 * demandRate + 0.1 * prefRate + 0.25 * fairness));
   if (hardViolCount > 0) total = Math.min(total, 74);
-  const score: Score = { total, hardRate, demandRate, prefRate, fairness, workFairness, weekendFairness, shiftFairness };
+  const score: Score = { total, hardRate, demandRate, prefRate, fairness, workFairness, weekendFairness, shiftFairness, dailyFairness };
 
   return {
     violations, score, filled: ctx.filled, demandTotal,
@@ -370,7 +410,7 @@ export function explainCell(
           ? true
           : input.nightMode === 'targeted'
             ? nightStats.runs.every((len) => len === input.nightTarget)
-            : nightStats.isolated === 0)
+            : nightStats.runs.length <= 1)
       : null,
   } : null;
 

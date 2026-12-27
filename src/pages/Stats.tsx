@@ -246,6 +246,7 @@ export default function StatsPage() {
                 <div className="flex justify-between"><span className="text-slate-500">人力需求满足率</span><span className="font-medium">{Math.round(evalResult.score.demandRate * 100)}%</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">员工偏好满足率</span><span className="font-medium">{Math.round(evalResult.score.prefRate * 100)}%</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">出勤均衡度</span><span className="font-medium">{Math.round(evalResult.score.workFairness * 100)}%</span></div>
+                <div className="flex justify-between"><span className="text-slate-500">每日分布均衡度</span><span className="font-medium">{Math.round(evalResult.score.dailyFairness * 100)}%</span></div>
                 <div className="flex justify-between"><span className="text-slate-500">周末公平度</span><span className="font-medium">{Math.round(evalResult.score.weekendFairness * 100)}%</span></div>
               </div>
             </Card>

@@ -23,7 +23,15 @@ export function sanitizeProject(p: any): Project | null {
     month: Number.isFinite(month) && month >= 0 && month <= 11 ? month : 0,
     createdAt: Number(p.createdAt) || Date.now(),
     updatedAt: Number(p.updatedAt) || Date.now(),
-    employees: Array.isArray(p.employees) ? p.employees : [],
+    employees: Array.isArray(p.employees) ? p.employees.map((e: any) => ({
+      ...e,
+      preferences: {
+        preferredShifts: Array.isArray(e?.preferences?.preferredShifts) ? e.preferences.preferredShifts : [],
+        avoidShifts: Array.isArray(e?.preferences?.avoidShifts) ? e.preferences.avoidShifts : [],
+        preferWeekendRest: !!e?.preferences?.preferWeekendRest,
+        restStyle: e?.preferences?.restStyle === 'spread' ? 'spread' : 'consecutive',
+      },
+    })) : [],
     // 班次迁移：旧班次没有 demandMode / defaultMaxCount / isNight —— 默认保持“固定人数”原有语义
     shifts: Array.isArray(p.shifts) ? p.shifts.map((s: any) => ({
       ...s,
@@ -34,15 +42,25 @@ export function sanitizeProject(p: any): Project | null {
     requirements: p.requirements && typeof p.requirements === 'object' ? p.requirements : {},
     maxRequirements: p.maxRequirements && typeof p.maxRequirements === 'object' ? p.maxRequirements : {},
     rules: Array.isArray(p.rules) ? p.rules : [],
-    globalRules: {
-      ...baseRules,
-      ...(p.globalRules || {}),
-      weights: { ...baseRules.weights, ...((p.globalRules || {}).weights || {}) },
-      nightMode: ['spread', 'consecutive', 'targeted'].includes((p.globalRules || {}).nightMode)
-        ? (p.globalRules || {}).nightMode
-        : 'spread',
-      nightTargetDays: Math.max(1, Math.min(10, Number((p.globalRules || {}).nightTargetDays) || 2)),
-    },
+    globalRules: (() => {
+      const rawNight = (p.globalRules || {}).nightMode;
+      const algoVer = Number(p.algoVersion) || 1;
+      // v1.2.0 算法升级：旧项目若仍是早期默认的“均衡分散”，一次性迁移为“尽量连续”；
+      // 迁移后用户再手动选择“均衡分散”会被 algoVersion=2 保留。
+      let nightMode: 'spread' | 'consecutive' | 'targeted' =
+        rawNight === 'spread' || rawNight === 'consecutive' || rawNight === 'targeted'
+          ? rawNight
+          : 'consecutive';
+      if (algoVer < 2 && nightMode === 'spread') nightMode = 'consecutive';
+      return {
+        ...baseRules,
+        ...(p.globalRules || {}),
+        weights: { ...baseRules.weights, ...((p.globalRules || {}).weights || {}) },
+        nightMode,
+        nightTargetDays: Math.max(1, Math.min(10, Number((p.globalRules || {}).nightTargetDays) || 2)),
+      };
+    })(),
+    algoVersion: 2,
     schedule: p.schedule && typeof p.schedule === 'object' ? p.schedule : null,
     locks: p.locks && typeof p.locks === 'object' ? p.locks : {},
     scheduleMeta: p.scheduleMeta || null,
@@ -110,7 +128,7 @@ export function defaultShiftTemplates() {
     startTime: start,
     endTime: end,
     crossDay: end <= start,
-    demandMode: 'fixed' as const,
+    demandMode: 'auto' as const,
     defaultCount: 1,
     defaultMaxCount: 1,
     allowConsecutive: true,
@@ -123,7 +141,7 @@ export function defaultShiftTemplates() {
   return [
     { ...mk('白班', '白', '08:00', '17:00', '日班'), color: 0 },
     { ...mk('中班', '中', '16:00', '00:00', '傍晚至午夜，跨天'), color: 1 },
-    { ...mk('夜班', '夜', '00:00', '08:00', '凌晨班，跨天；已标记为夜班（参与夜班排布策略）', ), color: 2, maxConsecutiveDays: 3, isNight: true },
+    { ...mk('夜班', '夜', '00:00', '08:00', '凌晨班，跨天；已标记为夜班（默认最多连续 7 天，可按需调整）', ), color: 2, maxConsecutiveDays: 7, isNight: true },
   ];
 }
 
@@ -197,7 +215,7 @@ export function newShiftFor(project: Project): Project['shifts'][number] {
     startTime: '08:00',
     endTime: '17:00',
     crossDay: false,
-    demandMode: 'fixed',
+    demandMode: 'auto',
     defaultCount: 1,
     defaultMaxCount: 2,
     allowConsecutive: true,

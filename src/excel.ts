@@ -194,6 +194,7 @@ export async function exportProjectExcel(project: Project, ev?: EvalBundle): Pro
       `人力需求满足率：${Math.round(evalResult.score.demandRate * 100)}%`,
       `员工偏好满足率：${Math.round(evalResult.score.prefRate * 100)}%`,
       `出勤均衡度：${Math.round(evalResult.score.workFairness * 100)}%`,
+      `每日分布均衡度：${Math.round(evalResult.score.dailyFairness * 100)}%`,
       `周末公平度：${Math.round(evalResult.score.weekendFairness * 100)}%`,
     ];
     if (hasNight) {

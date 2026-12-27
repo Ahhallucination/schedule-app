@@ -359,7 +359,7 @@ export default function SchedulePage({ solveTrigger }: { solveTrigger: number })
                   <ScoreCard label="公平度" value={`${Math.round(summary.score.fairness * 100)}%`} />
                 </div>
                 <div className="text-xs text-slate-400 mb-3">
-                  用时 {(summary.elapsedMs / 1000).toFixed(1)} 秒 · 优化 {summary.iterations} 步 · 出勤均衡 {Math.round(summary.score.workFairness * 100)}% · 周末公平 {Math.round(summary.score.weekendFairness * 100)}%
+                  用时 {(summary.elapsedMs / 1000).toFixed(1)} 秒 · 优化 {summary.iterations} 步 · 出勤均衡 {Math.round(summary.score.workFairness * 100)}% · 每日分布 {Math.round(summary.score.dailyFairness * 100)}% · 周末公平 {Math.round(summary.score.weekendFairness * 100)}%
                 </div>
                 {summary.conflicts.length > 0 && <ConflictsList conflicts={summary.conflicts} />}
                 {summary.violations.length > 0 && (

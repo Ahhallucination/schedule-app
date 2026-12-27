@@ -84,6 +84,17 @@ export interface Shift {
   color: number;
 }
 
+/** 员工休假方式偏好（v1.2.0）
+ * - consecutive：连休优先（默认，尽量形成双休等连续休息日）
+ * - spread：分散休息（如 上三休一 / 上四休一，把休息日分散开）
+ */
+export type RestStyle = 'consecutive' | 'spread';
+
+export const REST_STYLE_INFO: Record<RestStyle, { label: string; short: string; desc: string }> = {
+  consecutive: { label: '连休优先（双休）', short: '连休', desc: '优先把休息日连在一起（如双休），避免单日零散休息' },
+  spread: { label: '分散休息（上三休一/上四休一）', short: '分散', desc: '把休息日分散开，工作几天休一天，避免连续休息' },
+};
+
 /** 员工 */
 export interface Employee {
   id: string;
@@ -104,6 +115,8 @@ export interface Employee {
     avoidShifts: string[];
     /** 尽量周末休息 */
     preferWeekendRest: boolean;
+    /** 休假方式偏好：连休优先 / 分散休息（旧数据缺省视为连休优先） */
+    restStyle?: RestStyle;
   };
 }
 
@@ -169,7 +182,7 @@ export function defaultGlobalRules(): GlobalRules {
     maxConsecutiveWorkDays: 6,
     comfortConsecutiveDays: 5,
     minRestHours: 12,
-    nightMode: 'spread',
+    nightMode: 'consecutive',
     nightTargetDays: 2,
     weights: { fairnessShift: 4, fairnessWork: 3, fairnessWeekend: 3, preference: 3, avoidConsecutive: 2 },
   };
@@ -211,6 +224,8 @@ export interface Project {
   locks: Record<string, boolean[]>;
   scheduleMeta: ScheduleMeta | null;
   notes: string;
+  /** 算法/数据版本（用于一次性的默认策略迁移） */
+  algoVersion?: number;
 }
 
 /** 应用偏好 */

@@ -18,6 +18,8 @@ export interface EngEmployee {
   avoidShifts: Set<number>;
   /** 尽量周末休息 */
   preferWeekendRest: boolean;
+  /** 休假方式偏好：consecutive=连休优先（默认），spread=分散休息 */
+  restStyle: 'consecutive' | 'spread';
 }
 
 export interface EngShift {
@@ -112,6 +114,8 @@ export interface Score {
   weekendFairness: number;
   /** 每个班次的公平度 */
   shiftFairness: number[];
+  /** 每日/每班次人力分布均衡度（v1.2.0） */
+  dailyFairness: number;
 }
 
 export interface EmpStat {
