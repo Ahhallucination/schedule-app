@@ -168,7 +168,7 @@ function Shell() {
           {page === 'employees' && (needProjectGuard('employees') ?? <EmployeesPage />)}
           {page === 'shifts' && (needProjectGuard('shifts') ?? <ShiftsPage />)}
           {page === 'requirements' && (needProjectGuard('requirements') ?? <RequirementsPage />)}
-          {page === 'rules' && (needProjectGuard('rules') ?? <RulesPage />)}
+          {page === 'rules' && (needProjectGuard('rules') ?? <RulesPage onGoEmployees={() => setPage('employees')} />)}
           {page === 'schedule' && (needProjectGuard('schedule') ?? <SchedulePage solveRequest={pendingSolve} onSolveRequestHandled={() => setPendingSolve(false)} />)}
           {page === 'stats' && (needProjectGuard('stats') ?? <StatsPage />)}
           {page === 'settings' && <SettingsPage />}

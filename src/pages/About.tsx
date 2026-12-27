@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Card, Modal, PageHeader, useToast } from '../components/ui';
 import wechatDonate from '../assets/wechat-donate.jpg';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.3.0';
 const GITHUB_URL = 'https://github.com/Ahhallucination/schedule-app';
 const EMAIL = 'sumatsuri@outlook.com';
 
@@ -69,6 +69,7 @@ export default function AboutPage() {
       <Card className="p-6 mb-4">
         <div className="text-sm font-semibold text-slate-700 mb-3">更新说明</div>
         <div className="space-y-2 text-sm text-slate-600 leading-relaxed">
+          <div><span className="text-slate-400 mr-2">2026-12-27</span>员工特殊要求移至员工管理；目标出勤默认硬性；优化排班流程导航与界面。</div>
           <div><span className="text-slate-400 mr-2">2026-12-27</span>修复界面与交互细节：全员目标出勤、班次页布局、切页重复排班与排班表出勤统计。</div>
           <div><span className="text-slate-400 mr-2">2026-12-27</span>优化排班算法，倒班衔接、连休与夜班连续排班更合理。</div>
           <div><span className="text-slate-400 mr-2">2026-12-27</span>新增员工休假方式偏好；新建班次默认不设置每日人数。</div>

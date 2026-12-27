@@ -2,6 +2,7 @@ import React from 'react';
 import { useStore } from '../store';
 import { Btn, Card, Empty, PageHeader } from '../components/ui';
 import { monthLabel } from '../utils';
+import { NIGHT_MODE_INFO } from '../types';
 import type { PageId } from '../App';
 
 export default function OverviewPage({ onNavigate }: { onNavigate: (p: PageId) => void }) {
@@ -46,12 +47,13 @@ export default function OverviewPage({ onNavigate }: { onNavigate: (p: PageId) =
   );
   const hasDemand = reqCount > 0 || active.shifts.some((s) => s.demandMode === 'auto');
   const steps: { label: string; done: boolean; detail: string; page: PageId }[] = [
-    { label: '员工', done: active.employees.length > 0, detail: `${active.employees.filter((e) => e.active).length} 人在岗`, page: 'employees' },
+    { label: '员工', done: active.employees.length > 0, detail: `${active.employees.filter((e) => e.active).length} 人在岗${active.rules.length > 0 ? ` · ${active.rules.length} 条特殊要求` : ''}`, page: 'employees' },
     { label: '班次', done: active.shifts.length > 0, detail: `${active.shifts.length} 个班次`, page: 'shifts' },
     { label: '人力需求', done: hasDemand, detail: hasDemand ? (reqCount > 0 ? `共需 ${reqCount} 人次` : '自动模式') : '尚未设置', page: 'requirements' },
-    { label: '排班规则', done: true, detail: `${active.rules.length} 条特殊要求`, page: 'rules' },
+    { label: '排班规则', done: true, detail: `连续≤${active.globalRules.maxConsecutiveWorkDays}天 · ${NIGHT_MODE_INFO[active.globalRules.nightMode].label}`, page: 'rules' },
     { label: '排班结果', done: hasSchedule, detail: hasSchedule ? (active.scheduleMeta ? `${active.scheduleMeta.total} 分` : '已生成') : '未生成', page: 'schedule' },
   ];
+  const nextStep = steps.find((s) => !s.done);
 
   return (
     <div className="p-8 max-w-5xl mx-auto">
@@ -71,6 +73,15 @@ export default function OverviewPage({ onNavigate }: { onNavigate: (p: PageId) =
           </button>
         ))}
       </div>
+
+      {nextStep && (
+        <div className="mb-6 flex items-center justify-between gap-4 bg-indigo-50/60 border border-indigo-100 rounded-xl px-4 py-3">
+          <div className="text-sm text-indigo-700">
+            下一步：完成「{nextStep.label}」{nextStep.page === 'schedule' ? '，然后点击自动排班生成排班表' : ''}
+          </div>
+          <Btn size="sm" variant="primary" onClick={() => onNavigate(nextStep.page)}>前往{nextStep.label}</Btn>
+        </div>
+      )}
 
       {active.scheduleMeta && (
         <Card className="p-6 mb-6">
@@ -92,10 +103,10 @@ export default function OverviewPage({ onNavigate }: { onNavigate: (p: PageId) =
       <Card className="p-6">
         <div className="text-sm font-semibold text-slate-700 mb-3">快速开始</div>
         <div className="text-sm text-slate-500 leading-7">
-          1. 在「员工管理」粘贴员工名单快速导入<br />
-          2. 在「班次管理」创建班次（支持任意自定义班次）<br />
-          3. 在「人力需求」设置每天每个班次需要多少人<br />
-          4. 在「排班规则」设置连续工作上限、休息时间与员工特殊要求<br />
+          1. 在「员工管理」粘贴员工名单快速导入，编辑员工可设置目标出勤、休假偏好与个人特殊要求<br />
+          2. 在「班次管理」创建班次（默认不设置每日人数，可按需改为固定人数 / 最低人数 / 人数范围）<br />
+          3. 在「人力需求」设置每天每个班次需要多少人（自动模式可跳过）<br />
+          4. 在「排班规则」设置全局连续工作上限、最短休息时间与夜班排布策略<br />
           5. 点击右上角「自动排班」，系统自动生成排班表并评分<br />
           6. 在「排班结果」中检查、微调、锁定后重新优化，最后导出 Excel
         </div>

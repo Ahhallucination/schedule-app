@@ -1,15 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { Btn, Confirm, Empty, Field, Modal, NumInput, Sel, TextInput, Toggle, useToast, Badge, Card } from '../components/ui';
-import { parseNameList, uid } from '../utils';
+import { daysInMonth, parseNameList, uid } from '../utils';
 import { parseEmployeeFile } from '../excel';
-import type { Employee, Project, RestStyle } from '../types';
+import type { Employee, Project, RestStyle, SpecialRule } from '../types';
+import { SpecialRulesEditor } from '../components/SpecialRulesEditor';
 import { REST_STYLE_INFO } from '../types';
 
 function emptyEmployee(): Employee {
   return {
     id: uid(), name: '', employeeCode: '', skills: [], active: true,
-    targetWorkDays: null, targetTolerance: 0, targetHard: false,
+    targetWorkDays: null, targetTolerance: 0, targetHard: true,
     preferences: { preferredShifts: [], avoidShifts: [], preferWeekendRest: false, restStyle: 'consecutive' },
   };
 }
@@ -28,7 +29,10 @@ export default function EmployeesPage() {
   const [delConfirm, setDelConfirm] = useState(false);
   const [batchTargetOpen, setBatchTargetOpen] = useState(false);
   const [batchTarget, setBatchTarget] = useState<number | null>(null);
+  const [batchTargetHard, setBatchTargetHard] = useState(true);
   const [batchScope, setBatchScope] = useState<'selected' | 'all'>('selected');
+  const [editRules, setEditRules] = useState<SpecialRule[]>([]);
+  const days = daysInMonth(project.year, project.month);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const filtered = useMemo(() => {
@@ -42,6 +46,13 @@ export default function EmployeesPage() {
   }, [project.employees, search, filter]);
 
   const existingNames = useMemo(() => new Set(project.employees.map((e) => e.name)), [project.employees]);
+
+  const openEditEmp = (emp: Employee) => {
+    setEditEmp(emp);
+    setEditRules(emp && project.employees.some((e) => e.id === emp.id)
+      ? project.rules.filter((r) => r.employeeId === emp.id).map((r) => ({ ...r }))
+      : []);
+  };
 
   const addNames = (names: string[], meta?: { code?: string; skills?: string[] }[]) => {
     const dup = names.filter((n) => existingNames.has(n));
@@ -87,8 +98,12 @@ export default function EmployeesPage() {
       const clean = { ...emp, name: emp.name.trim() };
       if (idx >= 0) p.employees[idx] = clean;
       else p.employees.push(clean);
+      // 同步该员工的特殊要求（保留其他员工的要求）
+      p.rules = p.rules.filter((r) => r.employeeId !== emp.id);
+      for (const r of editRules) p.rules.push({ ...r, employeeId: emp.id });
     });
     setEditEmp(null);
+    setEditRules([]);
     toast('已保存员工信息', 'success');
   };
 
@@ -118,8 +133,8 @@ export default function EmployeesPage() {
           </Sel>
           <Btn onClick={() => { setPasteText(''); setPasteOpen(true); }}>粘贴导入</Btn>
           <Btn onClick={() => fileRef.current?.click()}>Excel / CSV 导入</Btn>
-          <Btn onClick={() => { setBatchTarget(null); setBatchScope('all'); setBatchTargetOpen(true); }} title="无需勾选，直接为所有员工设置目标出勤天数">全员目标出勤</Btn>
-          <Btn variant="primary" onClick={() => setEditEmp(emptyEmployee())}>+ 添加员工</Btn>
+          <Btn onClick={() => { setBatchTarget(null); setBatchTargetHard(true); setBatchScope('all'); setBatchTargetOpen(true); }} title="无需勾选，直接为所有员工设置目标出勤天数">全员目标出勤</Btn>
+          <Btn variant="primary" onClick={() => openEditEmp(emptyEmployee())}>+ 添加员工</Btn>
           <input
             ref={fileRef}
             type="file"
@@ -157,7 +172,7 @@ export default function EmployeesPage() {
             setSelected(new Set());
             toast('已批量停用', 'success');
           }}>批量停用</Btn>
-          <Btn size="sm" onClick={() => { setBatchTarget(null); setBatchScope('selected'); setBatchTargetOpen(true); }}>设置目标出勤</Btn>
+          <Btn size="sm" onClick={() => { setBatchTarget(null); setBatchTargetHard(true); setBatchScope('selected'); setBatchTargetOpen(true); }}>设置目标出勤</Btn>
           <Btn size="sm" variant="dangerSoft" onClick={() => setDelConfirm(true)}>批量删除</Btn>
           <Btn size="sm" variant="ghost" onClick={() => setSelected(new Set())}>取消选择</Btn>
         </Card>
@@ -224,7 +239,7 @@ export default function EmployeesPage() {
                       {e.active ? <Badge tone="green">在岗</Badge> : <Badge>停用</Badge>}
                     </td>
                     <td className="px-3 py-2.5 text-right">
-                      <Btn size="sm" variant="ghost" onClick={() => setEditEmp(structuredClone(e))}>编辑</Btn>
+                      <Btn size="sm" variant="ghost" onClick={() => openEditEmp(structuredClone(e))}>编辑</Btn>
                       <Btn size="sm" variant="dangerSoft" onClick={() => {
                         mutate((p) => {
                           p.employees = p.employees.filter((x) => x.id !== e.id);
@@ -244,7 +259,7 @@ export default function EmployeesPage() {
       )}
 
       {/* 员工编辑弹窗 */}
-      <Modal open={!!editEmp} onClose={() => setEditEmp(null)} title={editEmp && project.employees.some((e) => e.id === editEmp.id) ? '编辑员工' : '添加员工'} width="max-w-xl" footer={
+      <Modal open={!!editEmp} onClose={() => setEditEmp(null)} title={editEmp && project.employees.some((e) => e.id === editEmp.id) ? '编辑员工' : '添加员工'} width="max-w-2xl" footer={
         <>
           <Btn onClick={() => setEditEmp(null)}>取消</Btn>
           <Btn variant="primary" onClick={() => editEmp && saveEmp(editEmp)}>保存</Btn>
@@ -268,8 +283,12 @@ export default function EmployeesPage() {
               />
             </Field>
             <div className="grid grid-cols-3 gap-3">
-              <Field label="本月目标出勤（天）" hint="留空则不设目标">
-                <NumInput value={editEmp.targetWorkDays} min={0} max={31} onChange={(v) => setEditEmp({ ...editEmp, targetWorkDays: v })} />
+              <Field label="本月目标出勤（天）" hint="留空则不设目标；默认按硬性要求">
+                <NumInput value={editEmp.targetWorkDays} min={0} max={31} onChange={(v) => setEditEmp({
+                  ...editEmp,
+                  targetWorkDays: v,
+                  targetHard: v != null && editEmp.targetWorkDays == null ? true : editEmp.targetHard,
+                })} />
               </Field>
               <Field label="允许浮动 ±" hint="如 1 表示 21~23 天">
                 <NumInput value={editEmp.targetTolerance} min={0} max={10} onChange={(v) => setEditEmp({ ...editEmp, targetTolerance: v ?? 0 })} />
@@ -313,6 +332,15 @@ export default function EmployeesPage() {
                 })}
               </div>
             </div>
+            <SpecialRulesEditor
+              employeeId={editEmp.id}
+              rules={editRules}
+              onChange={setEditRules}
+              shifts={project.shifts}
+              days={days}
+              year={project.year}
+              month={project.month}
+            />
             <div className="flex items-center gap-6">
               <Toggle
                 checked={editEmp.preferences.preferWeekendRest}
@@ -419,6 +447,7 @@ export default function EmployeesPage() {
               for (const e of p.employees) {
                 if (batchScope === 'all' || selected.has(e.id)) {
                   e.targetWorkDays = batchTarget;
+                  if (batchTarget != null) e.targetHard = batchTargetHard;
                   count++;
                 }
               }
@@ -436,6 +465,13 @@ export default function EmployeesPage() {
         <Field label="本月目标出勤天数（留空=清除目标）">
           <NumInput value={batchTarget} min={0} max={31} onChange={setBatchTarget} />
         </Field>
+        <div className="mt-3">
+          <Toggle
+            checked={batchTargetHard}
+            onChange={setBatchTargetHard}
+            label={batchTargetHard ? '硬性出勤要求（必须满足，默认）' : '软性出勤要求（尽量满足）'}
+          />
+        </div>
       </Modal>
     </div>
   );
